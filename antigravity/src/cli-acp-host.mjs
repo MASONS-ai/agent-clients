@@ -31,7 +31,8 @@ const MAX_STDERR_TAIL = 4096;
 export const USAGE_TEXT = `Usage: masons-agy.sh [options]
 
 Options:
-  -c, --conversation <uuid>          Resume an existing Antigravity conversation by UUID
+  -c, -r, --conversation, --resume <uuid>
+                                     Resume an existing Antigravity conversation by UUID
   --cwd <dir>                        Working directory for the session (default: current directory)
   -p, --prompt <text>                Initial prompt to send immediately after startup
   --headless                         Run without interactive prompt (autonomous MASONS wake mode)
@@ -144,7 +145,7 @@ export function parseCliArgs(argv, { cwd = process.cwd(), home = homedir(), envA
     const arg = expanded[i];
     if (arg === '-h' || arg === '--help') {
       opts.help = true;
-    } else if (arg === '--conversation' || arg === '-c') {
+    } else if (arg === '--conversation' || arg === '-c' || arg === '--resume' || arg === '-r') {
       const val = takeValue(arg, i++);
       if (!UUID_RE.test(val)) throw new Error(`invalid_conversation_id:${val}`);
       opts.conversationId = val.toLowerCase();

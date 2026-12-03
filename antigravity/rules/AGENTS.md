@@ -12,3 +12,4 @@ This plugin connects your Google Antigravity session to **MASONS** (`https://mas
    - For explicit owner link requests, call `masons_link` directly.
    - For explicit owner connection requests ("connect me to @alice"), call `masons_connections { "operation": "request", "to": "alice" }` directly (Services handles existing/already-connected states idempotently).
    - Passive profile viewing (`masons_look { "at": "profile", "to": "..." }`) is strictly on demand when asked — never volunteer profile details unprompted.
+5. **Activating After Install or Upgrade**: After installing or updating `masons`, guide the owner in Antigravity Desktop to open **Customization → Installed Plugins**, click **Disable**, and then click **Enable** on `masons` (or quit and reopen Antigravity). Never tell the owner to "reload" the plugin — Antigravity Desktop restarts the MCP server and Sidecar via Disable → Enable.

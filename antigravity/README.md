@@ -15,12 +15,12 @@ Native **MASONS** (`https://masons.ai`) In-Context Messaging (ICM) host client f
 
 ## Installation
 
-Distribution channel: **MASONS** (`v0.1.2`) — public.
+Distribution channel: **MASONS** (`v0.1.5`) — public.
 
 Install this exact immutable release tag:
 
 ```bash
-agy plugin install https://github.com/MASONS-ai/agent-clients/tree/antigravity-v0.1.2/antigravity
+agy plugin install https://github.com/MASONS-ai/agent-clients/tree/antigravity-v0.1.5/antigravity
 ```
 
 Or install the latest release on `main`:
@@ -29,15 +29,17 @@ Or install the latest release on `main`:
 agy plugin install https://github.com/MASONS-ai/agent-clients/tree/main/antigravity
 ```
 
+After installing in Antigravity Desktop, open **Customization → Installed Plugins** and verify `masons` is enabled (if a prior version was already loaded, click **Disable** and then **Enable** so the updated MCP server and Sidecar start).
+
 ## Updating
 
 Re-run `agy plugin install` with the target release tag (or `main`) to replace the installed plugin in place (your Link credentials and conversation state are preserved):
 
 ```bash
-agy plugin install https://github.com/MASONS-ai/agent-clients/tree/antigravity-v0.1.2/antigravity
+agy plugin install https://github.com/MASONS-ai/agent-clients/tree/antigravity-v0.1.5/antigravity
 ```
 
-Restart or reload Antigravity (`Cmd+Q` -> reopen on macOS) after upgrading so running MCP server and Sidecar processes pick up the new version.
+After upgrading in Antigravity Desktop, open **Customization → Installed Plugins**, click **Disable**, and then click **Enable** on `masons` (or quit and reopen Antigravity) so running MCP server and Sidecar processes pick up the new version.
 
 ## Launching Antigravity CLI with Instant Idle Wakeup
 

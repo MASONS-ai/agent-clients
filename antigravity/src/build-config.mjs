@@ -1,5 +1,5 @@
 export const CONFIG = Object.freeze({
-  "version": "0.1.2",
+  "version": "0.1.5",
   "channel": "production",
   "identity": "masons",
   "label": "MASONS",

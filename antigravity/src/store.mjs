@@ -40,8 +40,14 @@ export function isPidAlive(pid) {
   }
 }
 
+let cachedSelfStartToken = undefined;
+
 export function readProcessStartToken(pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) return null;
+  if (pid === process.pid && cachedSelfStartToken !== undefined) {
+    return cachedSelfStartToken;
+  }
+  let resolved = null;
   for (const psBin of ['/bin/ps', '/usr/bin/ps']) {
     try {
       const out = execFileSync(psBin, ['-p', String(pid), '-o', 'lstart='], {
@@ -50,10 +56,14 @@ export function readProcessStartToken(pid) {
         env: { ...process.env, LC_ALL: 'C' },
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim();
-      if (out) return out;
+      if (out) {
+        resolved = out;
+        break;
+      }
     } catch {}
   }
-  return null;
+  if (pid === process.pid) cachedSelfStartToken = resolved;
+  return resolved;
 }
 
 export function isSameRunningProcess(pid, startToken) {
@@ -491,6 +501,65 @@ export class StateStore {
 
   updateChat(conversationId, change) {
     return this.updateJson(this.chatPath(conversationId), change, this.defaultChat(conversationId));
+  }
+
+  /**
+   * List persisted non-fenced active registrations for a given linked nodeId, sorted most recently modified first.
+   * Used for crash/reload cold-start recovery without resurrecting cleanly retired or fenced chats.
+   */
+  listActiveChats(nodeId, { limit = 20 } = {}) {
+    if (typeof nodeId !== 'string' || !nodeId.trim()) return [];
+    const maxItems = Number.isInteger(limit) && limit > 0 ? limit : 20;
+    const chatsDir = this.resolveSafe('chats');
+    let entries;
+    try {
+      assertOwnedDirectory(lstatSync(chatsDir));
+      entries = readdirSync(chatsDir);
+    } catch {
+      return [];
+    }
+    const found = [];
+    for (const name of entries) {
+      if (!/^[0-9a-f]{64}\.json$/u.test(name)) continue;
+      let mtimeMs = 0;
+      try {
+        const st = lstatSync(join(chatsDir, name));
+        assertOwnedRegularFile(st);
+        mtimeMs = st.mtimeMs;
+      } catch {
+        continue;
+      }
+      let chat;
+      try {
+        chat = this.readJson(`chats/${name}`, null);
+      } catch {
+        continue;
+      }
+      if (!chat || typeof chat !== 'object') continue;
+      const convId = typeof chat.conversationId === 'string' && UUID_RE.test(chat.conversationId)
+        ? chat.conversationId.toLowerCase()
+        : null;
+      if (!convId || `${fingerprint(convId)}.json` !== name) continue;
+      const reg = chat.registration;
+      if (
+        reg?.state !== 'active' ||
+        reg.nodeId !== nodeId ||
+        reg.conversationId?.toLowerCase() !== convId ||
+        typeof reg.nonce !== 'string' ||
+        !reg.nonce.trim() ||
+        typeof reg.response?.endpoint_id !== 'string' ||
+        !reg.response.endpoint_id
+      ) {
+        continue;
+      }
+      found.push({
+        conversationId: convId,
+        registration: reg,
+        mtimeMs,
+      });
+    }
+    found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return found.slice(0, maxItems);
   }
 
   dedupePath(nodeId) {

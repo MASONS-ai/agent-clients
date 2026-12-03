@@ -1,3 +1,4 @@
+import { closeSync, constants as fsConstants, fstatSync, openSync, readSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { CONFIG } from './build-config.mjs';
@@ -7,6 +8,55 @@ import { SessionRuntime } from './session-runtime.mjs';
 import { StateStore } from './store.mjs';
 
 const FOREGROUND_TIMEOUT_MS = 25_000;
+const MAC_DESKTOP_INFO_PLIST = '/Applications/Antigravity.app/Contents/Info.plist';
+const MAX_PLIST_BYTES = 65_536;
+const PLIST_SHORT_VERSION_RE = /<key>CFBundleShortVersionString<\/key>\s*<string>([0-9]+\.[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?)<\/string>/u;
+const MAX_HOST_VERSION_TOKEN_LENGTH = 32;
+
+/**
+ * Safely read Antigravity Desktop's CFBundleShortVersionString on macOS without spawning subprocesses.
+ * Opens with O_NOFOLLOW, verifies regular file, bounded size, ownership (root or current uid), and non-world-writable mode.
+ */
+export function readMacDesktopHostVersion({
+  platform = process.platform,
+  plistPath = MAC_DESKTOP_INFO_PLIST,
+} = {}) {
+  if (platform !== 'darwin' || typeof plistPath !== 'string' || !plistPath) return null;
+  let fd;
+  try {
+    fd = openSync(
+      plistPath,
+      fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0),
+    );
+    const st = fstatSync(fd);
+    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+    if (
+      !st.isFile() ||
+      st.size <= 0 ||
+      st.size > MAX_PLIST_BYTES ||
+      (st.mode & 0o002) !== 0 ||
+      (uid !== null && st.uid !== 0 && st.uid !== uid)
+    ) {
+      return null;
+    }
+    const buf = Buffer.alloc(st.size);
+    let offset = 0;
+    while (offset < st.size) {
+      const n = readSync(fd, buf, offset, st.size - offset, offset);
+      if (n <= 0) break;
+      offset += n;
+    }
+    const match = PLIST_SHORT_VERSION_RE.exec(buf.subarray(0, offset).toString('utf8'));
+    if (!match || match[1].length > MAX_HOST_VERSION_TOKEN_LENGTH) return null;
+    return `antigravity-desktop ${match[1]}`;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch {}
+    }
+  }
+}
 
 const ERROR_HINTS = Object.freeze({
   conversation_owned_elsewhere:
@@ -321,6 +371,7 @@ export function startDefaultMcpServer() {
   const runtime = new SessionRuntime({
     config: CONFIG,
     store,
+    resolveDesktopHostVersion: readMacDesktopHostVersion,
     onListChanged: () => server?.notifyToolsListChanged(),
   });
   server = new McpStdioServer({ config: CONFIG, runtime });

@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { watch } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluateTurnAuthority, markRemoteTaint } from './caller.mjs';
-import { callSidecarBridge, sanitizeSessionTitle } from './conversation-service.mjs';
+import {
+  callSidecarBridge,
+  isValidServicesSessionName,
+  sanitizeSessionTitle,
+} from './conversation-service.mjs';
 import {
   CONVERSATION_TYPING_CAPABILITY,
   PRESENCE_CAPABILITY,
@@ -25,9 +29,18 @@ const MAX_RETAINED_REG_HISTORY = 20;
 const SIDECAR_RESTART_HYSTERESIS_MS = 5_000;
 const NAME_SYNC_INTERVAL_MS = 30_000;
 const NAME_RATE_LIMIT_HOLD_MS = 5 * 60_000;
+const AUTO_TITLE_RECHECK_DELAY_MS = 5_000;
+const STATUS_NAME_SYNC_WAIT_MS = 600;
+const RECLAIM_MAX_CHATS = 20;
+const RECLAIM_RETRY_DELAYS_MS = [1_500, 5_000];
 const TYPING_INTERVAL_MS = 4_000;
 const TYPING_MAX_DURATION_MS = 10 * 60_000;
 const STATUS_STREAM_OPEN_WAIT_MS = 2_500;
+
+function effectiveTitleSource(conv) {
+  if (conv?.titleSource === 'explicit' || conv?.titleSource === 'auto') return conv.titleSource;
+  return typeof conv?.title === 'string' && conv.title ? 'explicit' : null;
+}
 
 const sleep = (ms, signal) => new Promise((resolve) => {
   if (signal?.aborted) return resolve();
@@ -371,7 +384,12 @@ export class SessionRuntime {
     brainRoots,
     onListChanged = () => {},
     callSidecar = callSidecarBridge,
+    resolveDesktopHostVersion = null,
     nameSyncIntervalMs = NAME_SYNC_INTERVAL_MS,
+    autoTitleRecheckDelayMs = AUTO_TITLE_RECHECK_DELAY_MS,
+    statusNameSyncWaitMs = STATUS_NAME_SYNC_WAIT_MS,
+    reclaimDelayMs = null,
+    reclaimRetryDelaysMs = null,
     typingIntervalMs = TYPING_INTERVAL_MS,
     typingMaxDurationMs = TYPING_MAX_DURATION_MS,
     statusStreamWaitMs = STATUS_STREAM_OPEN_WAIT_MS,
@@ -380,11 +398,20 @@ export class SessionRuntime {
     this.config = config;
     this.store = store;
     this.hostVersion = hostVersion;
+    this.resolveDesktopHostVersion = resolveDesktopHostVersion;
+    this.cachedDesktopHostVersion = undefined;
     this.hostProvenance = hostProvenance;
     this.brainRoots = brainRoots;
     this.onListChanged = onListChanged;
     this.callSidecar = callSidecar;
     this.nameSyncIntervalMs = nameSyncIntervalMs;
+    this.autoTitleRecheckDelayMs = autoTitleRecheckDelayMs;
+    this.statusNameSyncWaitMs = statusNameSyncWaitMs;
+    this.reclaimRetryDelaysMs = Array.isArray(reclaimRetryDelaysMs)
+      ? reclaimRetryDelaysMs
+      : (reclaimDelayMs === 0
+        ? []
+        : (Number.isFinite(reclaimDelayMs) && reclaimDelayMs > 0 ? [reclaimDelayMs] : RECLAIM_RETRY_DELAYS_MS));
     this.typingIntervalMs = typingIntervalMs;
     this.typingMaxDurationMs = typingMaxDurationMs;
     this.statusStreamWaitMs = statusStreamWaitMs;
@@ -416,6 +443,10 @@ export class SessionRuntime {
     this.queues = new Map();
     this.nameSyncQueues = new Map();
     this.nameSyncTimer = null;
+    this.autoTitleTimers = new Map();
+    this.reclaimTimer = null;
+    this.reclaimRetryCount = 0;
+    this.reclaimInFlight = null;
     this.typingLoops = new Map();
     this.typingWatcher = null;
     this.lastKnownSidecar = null;
@@ -429,6 +460,27 @@ export class SessionRuntime {
 
   setHostVersion(version) {
     if (typeof version === 'string' && version.trim()) this.hostVersion = version.trim();
+  }
+
+  effectiveHostVersion(declaration = null) {
+    const raw = typeof this.hostVersion === 'string' ? this.hostVersion.trim() : '';
+    const isPlaceholder = !raw || raw === 'unknown' || /^antigravity-client\s+v?1\.0\.0$/iu.test(raw);
+    if (!isPlaceholder || typeof this.resolveDesktopHostVersion !== 'function') {
+      return raw || 'unknown';
+    }
+    const decl = declaration ?? this.activeDeclaration();
+    if (decl.runtime_capabilities.includes(SESSION_NAME_APPLY_CAPABILITY)) {
+      if (this.cachedDesktopHostVersion === undefined) {
+        try {
+          const resolved = this.resolveDesktopHostVersion();
+          this.cachedDesktopHostVersion = typeof resolved === 'string' && resolved.trim() ? resolved.trim() : null;
+        } catch {
+          this.cachedDesktopHostVersion = null;
+        }
+      }
+      if (this.cachedDesktopHostVersion) return this.cachedDesktopHostVersion;
+    }
+    return raw || 'unknown';
   }
 
   enqueue(conversationId, fn) {
@@ -462,6 +514,53 @@ export class SessionRuntime {
     if (chat?.taint?.tainted === true || chat?.taint?.activeWake === true) return false;
     const inbox = Array.isArray(chat?.inbox) ? chat.inbox : [];
     return !inbox.some((r) => r.phase === 'pending' || r.phase === 'in_flight' || r.phase === 'awaiting_full_read');
+  }
+
+  /**
+   * Auto-generated host titles (state.summary) are accepted only on clean owner conversations
+   * that have never been touched by remote inbound/untrusted content.
+   */
+  isUntouchedOwnerForAutoTitle(chat) {
+    if (!this.isCleanOwnerForNameSync(chat)) return false;
+    if (
+      (chat?.taint?.lastRemoteTouchStepIndex ?? -1) >= 0 ||
+      Boolean(chat?.taint?.lastRemoteTouchAt) ||
+      (chat?.taint?.lastClearedUserStepIndex ?? -1) >= 0
+    ) {
+      return false;
+    }
+    const inbox = Array.isArray(chat?.inbox) ? chat.inbox : [];
+    return inbox.length === 0;
+  }
+
+  clearAutoTitleTimer(conversationId) {
+    const timer = this.autoTitleTimers.get(conversationId);
+    if (timer) {
+      clearTimeout(timer);
+      this.autoTitleTimers.delete(conversationId);
+    }
+  }
+
+  scheduleAutoTitleRecheck(conversationId) {
+    if (
+      this.closed ||
+      this.grantHeld ||
+      !this.sessions.has(conversationId) ||
+      this.autoTitleTimers.has(conversationId) ||
+      !Number.isFinite(this.autoTitleRecheckDelayMs) ||
+      this.autoTitleRecheckDelayMs <= 0
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.autoTitleTimers.delete(conversationId);
+      if (this.closed || this.grantHeld || !this.sessions.has(conversationId)) return;
+      const chat = this.store.readChat(conversationId);
+      if (chat.registration?.state !== 'active' || chat.sessionName?.awaitingAutoTitle !== true) return;
+      void this.enqueueNameSync(conversationId, () => this.syncHostSessionName(conversationId)).catch(() => {});
+    }, this.autoTitleRecheckDelayMs);
+    timer.unref?.();
+    this.autoTitleTimers.set(conversationId, timer);
   }
 
   updateSessionNameIfCurrent(conversationId, reg, updater) {
@@ -647,6 +746,7 @@ export class SessionRuntime {
       if (expectedEndpointId && reg.response.endpoint_id !== expectedEndpointId) return false;
 
       this.stopTyping(conversationId, { clearMarker: true });
+      this.clearAutoTitleTimer(conversationId);
       const retryTimer = this.retryTimers.get(conversationId);
       if (retryTimer) {
         clearTimeout(retryTimer);
@@ -663,26 +763,28 @@ export class SessionRuntime {
         }
       }
 
-      const retiredEndpointId = reg.response.endpoint_id;
-      this.store.updateChat(conversationId, (c) => {
-        if (c.registration?.response?.endpoint_id !== retiredEndpointId) return c;
-        if (c.registration.state !== 'fenced') {
-          c.registrationHistory ??= [];
-          c.registrationHistory.push({
-            ...c.registration,
-            terminalOutcome: { reason: 'host_conversation_deleted' },
-          });
-          c.registration = null;
-          delete c.sessionName;
-          compactChat(c);
-        }
-        return c;
+      this.archiveRetiredRegistration(conversationId, reg.response.endpoint_id, {
+        reason: 'host_conversation_deleted',
       });
 
       entry.cachedSource = null;
       this.sessions.delete(conversationId);
       try { entry.lease.release(); } catch {}
       return true;
+    });
+  }
+
+  archiveRetiredRegistration(conversationId, expectedEndpointId, terminalOutcome) {
+    this.store.updateChat(conversationId, (c) => {
+      if (c.registration?.response?.endpoint_id !== expectedEndpointId || c.registration.state === 'fenced') {
+        return c;
+      }
+      c.registrationHistory ??= [];
+      c.registrationHistory.push({ ...c.registration, terminalOutcome });
+      c.registration = null;
+      delete c.sessionName;
+      compactChat(c);
+      return c;
     });
   }
 
@@ -958,6 +1060,143 @@ export class SessionRuntime {
         }
       });
     }
+    this.reclaimRetryCount = 0;
+    void this.reclaimActiveSessions().catch(() => {});
+  }
+
+  /**
+   * Reclaim persisted crash/reload-surviving Desktop active registrations for the current linked node
+   * so sidebar renames and inbound wakeups keep working after restart.
+   * Strictly Desktop-only (session_name_apply_v1 + live Desktop Sidecar), inspect-only (never resurrects
+   * retired/fenced registrations), and lease-atomic (never exposes half-reclaimed sessions to status/shutdown).
+   */
+  reclaimActiveSessions() {
+    if (this.reclaimInFlight) return this.reclaimInFlight;
+    const work = this.runReclaimActiveSessions().finally(() => {
+      if (this.reclaimInFlight === work) this.reclaimInFlight = null;
+    });
+    this.reclaimInFlight = work;
+    return work;
+  }
+
+  async runReclaimActiveSessions() {
+    if (this.closed || this.grantHeld) return;
+    const cred = this.credential();
+    if (!cred?.token || !cred?.node) return;
+
+    const desktopCandidates = this.store
+      .listActiveChats(cred.node, { limit: RECLAIM_MAX_CHATS })
+      .filter(({ conversationId, registration }) =>
+        !this.sessions.has(conversationId) &&
+        registration?.response?.background_exchange_mode === 'adapter_managed_turn' &&
+        Array.isArray(registration?.response?.runtime_capabilities) &&
+        registration.response.runtime_capabilities.includes(SESSION_NAME_APPLY_CAPABILITY),
+      );
+    if (desktopCandidates.length === 0) return;
+
+    const sidecar = this.store.readSidecarStatus(this.hostProvenance, this.now());
+    if (!sidecar.running || !sidecar.conversationService) {
+      const delayMs = this.reclaimRetryDelaysMs[this.reclaimRetryCount];
+      if (!this.reclaimTimer && !this.closed && Number.isFinite(delayMs) && delayMs > 0) {
+        this.reclaimRetryCount += 1;
+        this.reclaimTimer = setTimeout(() => {
+          this.reclaimTimer = null;
+          if (!this.closed && !this.grantHeld) {
+            void this.reclaimActiveSessions().catch(() => {});
+          }
+        }, delayMs);
+        this.reclaimTimer.unref?.();
+      }
+      return;
+    }
+
+    for (const { conversationId, registration } of desktopCandidates) {
+      if (this.closed || this.grantHeld) return;
+      if (this.sessions.has(conversationId)) continue;
+
+      await this.enqueue(conversationId, async () => {
+        if (this.closed || this.grantHeld || this.sessions.has(conversationId)) return;
+        let lease;
+        try {
+          lease = this.store.acquireConversationLease(conversationId);
+        } catch {
+          return;
+        }
+        let committed = false;
+        try {
+          const chat = this.store.readChat(conversationId);
+          const reg = chat.registration;
+          if (
+            reg?.state !== 'active' ||
+            reg.nodeId !== cred.node ||
+            reg.response?.endpoint_id !== registration.response.endpoint_id
+          ) {
+            return;
+          }
+
+          const api = this.apiFor(cred);
+          const regDeclaration = declarationFromRegistration(reg);
+          let inspected;
+          try {
+            inspected = await api.inspectEndpoint(reg, {
+              declaration: regDeclaration,
+              signal: this.shutdownAbort.signal,
+            });
+          } catch (error) {
+            if (error?.code === 'registration_superseded') {
+              this.fenceConversation(conversationId, 'registration_superseded', error.registration, {
+                expectedEndpointId: reg.response.endpoint_id,
+              });
+            } else if (error?.code === 'registration_retired' || error?.status === 404) {
+              this.archiveRetiredRegistration(
+                conversationId,
+                reg.response.endpoint_id,
+                error.registration ?? { reason: error?.code ?? 'endpoint_not_found' },
+              );
+            }
+            return;
+          }
+
+          if (this.closed || this.grantHeld) return;
+          let stamped = false;
+          this.store.updateChat(conversationId, (c) => {
+            if (
+              c.registration?.state !== 'active' ||
+              c.registration.nodeId !== cred.node ||
+              c.registration.response?.endpoint_id !== reg.response.endpoint_id
+            ) {
+              return c;
+            }
+            c.hostProvenance = this.hostProvenance;
+            stamped = true;
+            return c;
+          });
+          if (!stamped) return;
+
+          this.sessions.set(conversationId, {
+            conversationId,
+            lease,
+            registering: null,
+            earlyFrames: [],
+            cachedSource: null,
+          });
+          committed = true;
+
+          this.ensureNameSyncPoller();
+          this.ensureTypingWatcher(conversationId);
+          void this.enqueueNameSync(conversationId, () =>
+            this.reconcileSessionNameFromServices(conversationId, reg, inspected),
+          ).catch(() => {});
+          await this.retryDeliveredReceipts(conversationId).catch(() => {});
+          await this.retryPresentedReceipts(conversationId).catch(() => {});
+          await this.recoverOutbox(conversationId).catch(() => {});
+        } finally {
+          if (!committed) {
+            try { lease.release(); } catch {}
+          }
+        }
+      }).catch(() => {});
+    }
   }
 
   ensureSessionOwned(conversationId) {
@@ -1065,6 +1304,7 @@ export class SessionRuntime {
 
     if (reg?.nodeId && reg.nodeId !== cred.node) {
       this.stopTyping(conversationId, { clearMarker: true });
+      this.clearAutoTitleTimer(conversationId);
       entry.cachedSource = null;
       this.store.updateChat(conversationId, (c) => {
         if (c.registration?.nodeId && c.registration.nodeId !== cred.node) {
@@ -1167,7 +1407,11 @@ export class SessionRuntime {
         try {
           const nativeConv = await this.sidecarConversationCall('conversation.get', { conversationId });
           const postBirthChat = this.store.readChat(conversationId);
-          birthTitle = this.isCleanOwnerForNameSync(postBirthChat) && !postBirthChat.sessionName?.servicesName
+          const src = effectiveTitleSource(nativeConv);
+          const canUseTitle = src === 'explicit'
+            ? this.isCleanOwnerForNameSync(postBirthChat)
+            : (src === 'auto' && this.isUntouchedOwnerForAutoTitle(postBirthChat));
+          birthTitle = canUseTitle && !postBirthChat.sessionName?.servicesName
             ? (nativeConv?.title ?? null)
             : null;
         } catch {
@@ -1189,7 +1433,7 @@ export class SessionRuntime {
         background_exchange_mode: declaration.background_exchange_mode,
         runtime_capabilities: [...declaration.runtime_capabilities],
         client: {
-          host_version: this.hostVersion,
+          host_version: this.effectiveHostVersion(declaration),
           plugin_version: this.config.version,
         },
       };
@@ -1199,6 +1443,7 @@ export class SessionRuntime {
         nonce,
         state: 'pending',
         startedAt,
+        isFreshBirth: !birthChat.sessionName?.servicesName,
         request: intent,
         response: null,
       };
@@ -1262,6 +1507,7 @@ export class SessionRuntime {
       void this.enqueueNameSync(conversationId, () => this.reconcileSessionNameFromServices(conversationId, activeReg, response, {
         birthTitle,
         droppedHostName: Array.isArray(response.dropped) && response.dropped.includes('host_session_name'),
+        isFreshBirth: pendingReg.isFreshBirth === true || !replayedPending,
       })).catch(() => {});
     }
     return activeReg;
@@ -1285,6 +1531,7 @@ export class SessionRuntime {
     });
     if (fenced) {
       this.stopTyping(conversationId, { clearMarker: true });
+      this.clearAutoTitleTimer(conversationId);
       if (entry) entry.cachedSource = null;
     }
   }
@@ -1361,7 +1608,12 @@ export class SessionRuntime {
     }
   }
 
-  async reconcileSessionNameFromServices(conversationId, reg, servicesRow, { birthTitle = null, droppedHostName = false } = {}) {
+  async reconcileSessionNameFromServices(
+    conversationId,
+    reg,
+    servicesRow,
+    { birthTitle = null, droppedHostName = false, isFreshBirth = false } = {},
+  ) {
     if (this.closed || this.grantHeld) return;
     const desired = sanitizeSessionTitle(servicesRow?.session_naming?.name);
     if (!desired) return;
@@ -1370,6 +1622,7 @@ export class SessionRuntime {
     if (!conv) return;
     if (this.closed || conv?.archived === true) return;
     const current = conv?.title ?? null;
+    const titleSource = effectiveTitleSource(conv);
     const chat = this.store.readChat(conversationId);
     if (
       chat.registration?.state !== 'active' ||
@@ -1382,10 +1635,12 @@ export class SessionRuntime {
 
     // If Services already matches Antigravity's title, settle local state cleanly.
     if (current === desired) {
+      this.clearAutoTitleTimer(conversationId);
       this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
         c.sessionName = {
           servicesName: desired,
           hostTitle: desired,
+          awaitingAutoTitle: false,
           pendingApplyName: null,
           taintedObservedTitle: null,
           ...(droppedHostName && birthTitle && birthTitle !== desired
@@ -1396,12 +1651,58 @@ export class SessionRuntime {
       return;
     }
 
+    // Fresh birth without a native title: keep annotations.title clear so Antigravity's
+    // auto-generated state.summary can promote cleanly once ready instead of being masked by a pool name.
+    if (isFreshBirth && birthTitle === null && !droppedHostName && !prev.servicesName) {
+      this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
+        c.sessionName = {
+          servicesName: desired,
+          hostTitle: null,
+          awaitingAutoTitle: current === null || titleSource === 'auto',
+          pendingApplyName: null,
+          taintedObservedTitle: null,
+        };
+      });
+      if (current === null) {
+        this.scheduleAutoTitleRecheck(conversationId);
+      } else {
+        // Title (auto summary or explicit rename) arrived mid-RTT during ensureEndpoint().
+        await this.syncHostSessionName(conversationId);
+      }
+      return;
+    }
+
+    // Reconnect/inspect while still awaiting the first auto-title and Services' name has not changed.
+    if (prev.awaitingAutoTitle === true && desired === prev.servicesName && !droppedHostName) {
+      if (current === null) {
+        this.scheduleAutoTitleRecheck(conversationId);
+      } else {
+        await this.syncHostSessionName(conversationId);
+      }
+      return;
+    }
+
+    // If Services dropped an auto-generated birth title, record refusal without overwriting the sidebar summary.
+    if (droppedHostName && titleSource === 'auto') {
+      this.clearAutoTitleTimer(conversationId);
+      this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
+        c.sessionName = {
+          servicesName: desired,
+          hostTitle: null,
+          awaitingAutoTitle: false,
+          pendingApplyName: null,
+          refusedName: birthTitle ?? current,
+          taintedObservedTitle: null,
+        };
+      });
+      return;
+    }
+
     const shouldApply =
       current === null ||
       droppedHostName ||
       desired !== prev.servicesName ||
-      current === prev.pendingApplyName ||
-      (prev.refusedName && current === prev.refusedName);
+      current === prev.pendingApplyName;
 
     if (!shouldApply) {
       // Host title differs and Services did not change: let normal Host -> Services sync evaluate it.
@@ -1421,11 +1722,13 @@ export class SessionRuntime {
 
     const updated = await this.sidecarConversationCall('conversation.setTitle', { conversationId, title: desired }, { signal });
     if (updated?.title !== desired) return;
+    this.clearAutoTitleTimer(conversationId);
     this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
       c.sessionName = {
         ...(c.sessionName ?? {}),
         servicesName: desired,
         hostTitle: desired,
+        awaitingAutoTitle: false,
         pendingApplyName: null,
         taintedObservedTitle: null,
       };
@@ -1456,6 +1759,7 @@ export class SessionRuntime {
     if (!conv) return;
     if (this.closed) return;
     const current = conv?.title ?? null;
+    const titleSource = effectiveTitleSource(conv);
     const latestChat = this.store.readChat(conversationId);
     if (
       latestChat.registration?.state !== 'active' ||
@@ -1466,13 +1770,16 @@ export class SessionRuntime {
     }
     const sn = latestChat.sessionName ?? {};
 
-    // Idempotent settlement: title already matches Services' desired name (e.g. replay after crash before ack).
-    if (current === desired) {
+    // Idempotent settlement: explicit title already matches Services' desired name (e.g. replay after crash before ack).
+    // Require explicit source so an accidental match against state.summary still pins annotations.title.
+    if (current === desired && titleSource === 'explicit') {
+      this.clearAutoTitleTimer(conversationId);
       const stillCurrent = this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
         c.sessionName = {
           ...(c.sessionName ?? {}),
           servicesName: desired,
           hostTitle: desired,
+          awaitingAutoTitle: false,
           pendingApplyName: null,
           taintedObservedTitle: null,
         };
@@ -1483,10 +1790,12 @@ export class SessionRuntime {
       return;
     }
 
-    // Check for concurrent clean local user rename (superseded race) only when baselined.
+    // Check for concurrent clean local EXPLICIT user rename (superseded race) only when baselined.
+    // An auto-generated state.summary must NEVER supersede an explicit Passport rename.
     const hasBaseline = typeof sn.hostTitle === 'string' || typeof sn.servicesName === 'string';
     const isLocalUserRename =
       hasBaseline &&
+      titleSource === 'explicit' &&
       current !== null &&
       current !== sn.hostTitle &&
       current !== sn.pendingApplyName &&
@@ -1500,16 +1809,22 @@ export class SessionRuntime {
         return; // Respect active rate-limit cooldown; leave control frame unacked.
       }
       let ack;
-      try {
-        ack = await api.updateDisplayMetadata(reg, { hostSessionName: current }, { signal });
-      } catch {
-        return; // Leave control frame unacked on transient failure.
+      if (!isValidServicesSessionName(current)) {
+        ack = { accepted: false, reason: 'invalid' };
+      } else {
+        try {
+          ack = await api.updateDisplayMetadata(reg, { hostSessionName: current }, { signal });
+        } catch {
+          return; // Leave control frame unacked on transient failure.
+        }
       }
       if (ack.accepted) {
+        this.clearAutoTitleTimer(conversationId);
         const stillCurrent = this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
           c.sessionName = {
             servicesName: current,
             hostTitle: current,
+            awaitingAutoTitle: false,
             pendingApplyName: null,
             refusedName: null,
             taintedObservedTitle: null,
@@ -1558,12 +1873,14 @@ export class SessionRuntime {
 
     const updated = await this.sidecarConversationCall('conversation.setTitle', { conversationId, title: desired }, { signal });
     if (updated?.title !== desired) return;
+    this.clearAutoTitleTimer(conversationId);
 
     const settled = this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
       c.sessionName = {
         ...(c.sessionName ?? {}),
         servicesName: desired,
         hostTitle: desired,
+        awaitingAutoTitle: false,
         pendingApplyName: null,
         taintedObservedTitle: null,
       };
@@ -1583,25 +1900,32 @@ export class SessionRuntime {
     if (!effectiveCaps.includes(SESSION_NAME_APPLY_CAPABILITY)) return;
 
     const recordTaintedDriftIfNeeded = (observedTitle, prevSn) => {
-      if (
+      const disarmAuto = prevSn.awaitingAutoTitle === true;
+      const shouldRecordTitle = Boolean(
         observedTitle &&
         observedTitle !== prevSn.hostTitle &&
         observedTitle !== prevSn.servicesName &&
         observedTitle !== prevSn.pendingApplyName &&
-        observedTitle !== prevSn.taintedObservedTitle
-      ) {
+        observedTitle !== prevSn.taintedObservedTitle,
+      );
+      if (disarmAuto) this.clearAutoTitleTimer(conversationId);
+      if (shouldRecordTitle || disarmAuto) {
         this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
-          c.sessionName = { ...(c.sessionName ?? {}), taintedObservedTitle: observedTitle };
+          c.sessionName = {
+            ...(c.sessionName ?? {}),
+            ...(disarmAuto && { awaitingAutoTitle: false }),
+            ...(shouldRecordTitle && { taintedObservedTitle: observedTitle }),
+          };
         });
       }
     };
 
     // Security P0 taint gate: never propagate host title changes while the conversation is remote-tainted
-    // or has pending/in-flight inbound work; also record observed drift so it cannot be laundered after taint lifts.
+    // or has pending/in-flight inbound work; also record observed drift and disarm auto-title promotion.
     if (!this.isCleanOwnerForNameSync(chat)) {
       const conv = await this.getHostConversationOrRetire(conversationId, reg.response?.endpoint_id, { signal });
-      if (!this.closed && conv?.title) {
-        recordTaintedDriftIfNeeded(conv.title, this.store.readChat(conversationId).sessionName ?? {});
+      if (!this.closed) {
+        recordTaintedDriftIfNeeded(conv?.title ?? null, this.store.readChat(conversationId).sessionName ?? {});
       }
       return;
     }
@@ -1623,6 +1947,7 @@ export class SessionRuntime {
     if (!conv) return;
     if (this.closed || conv?.archived === true) return;
     const current = conv?.title ?? null;
+    const titleSource = effectiveTitleSource(conv);
 
     // Re-read post-await to close TOCTOU if inbound work arrived or endpoint rotated during conversation.get.
     const freshChat = this.store.readChat(conversationId);
@@ -1648,24 +1973,47 @@ export class SessionRuntime {
     ) {
       return;
     }
+
+    // Auto-generated state.summary promotes at most once (when awaitingAutoTitle) and ONLY on
+    // clean conversations that have never been touched by remote inbound content.
+    if (titleSource === 'auto') {
+      if (sn.awaitingAutoTitle !== true) return;
+      if (!this.isUntouchedOwnerForAutoTitle(freshChat)) {
+        this.clearAutoTitleTimer(conversationId);
+        this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
+          c.sessionName = {
+            ...(c.sessionName ?? {}),
+            awaitingAutoTitle: false,
+            taintedObservedTitle: current,
+          };
+        });
+        return;
+      }
+    }
+
     const nowMs = this.now();
     if (sn.rateLimitHoldUntil && nowMs < sn.rateLimitHoldUntil && current === sn.rateLimitedName) {
       return;
     }
 
-    const api = this.apiFor();
     let ack;
-    try {
-      ack = await api.updateDisplayMetadata(reg, { hostSessionName: current }, { signal });
-    } catch {
-      return;
+    if (!isValidServicesSessionName(current)) {
+      ack = { accepted: false, reason: 'invalid' };
+    } else {
+      try {
+        ack = await this.apiFor().updateDisplayMetadata(reg, { hostSessionName: current }, { signal });
+      } catch {
+        return;
+      }
     }
 
     if (ack.accepted) {
+      this.clearAutoTitleTimer(conversationId);
       this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
         c.sessionName = {
           servicesName: current,
           hostTitle: current,
+          awaitingAutoTitle: false,
           pendingApplyName: null,
           refusedName: null,
           taintedObservedTitle: null,
@@ -1694,41 +2042,16 @@ export class SessionRuntime {
     }
 
     if (ack.reason === 'invalid') {
-      // Permanent grammar refusal: record refusedName and revert host title to Services' canonical name.
-      let canonical = sanitizeSessionTitle(sn.servicesName);
-      if (!canonical) {
-        try {
-          const declaration = declarationFromRegistration(reg);
-          const row = await api.inspectEndpoint(reg, { declaration, signal });
-          canonical = sanitizeSessionTitle(row?.session_naming?.name);
-        } catch {}
-      }
-      if (!this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
+      // Isolated invalid report without a pending session_name_changed cue:
+      // record refusedName so we do not retry, and preserve the user's local Antigravity title.
+      this.clearAutoTitleTimer(conversationId);
+      this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
         c.sessionName = {
           ...(c.sessionName ?? {}),
           refusedName: current,
-          ...(canonical && { pendingApplyName: canonical }),
+          ...(titleSource === 'auto' && { awaitingAutoTitle: false }),
         };
-      })) {
-        return;
-      }
-      if (canonical) {
-        try {
-          const reverted = await this.sidecarConversationCall('conversation.setTitle', { conversationId, title: canonical }, { signal });
-          if (reverted?.title === canonical) {
-            this.updateSessionNameIfCurrent(conversationId, reg, (c) => {
-              c.sessionName = {
-                ...(c.sessionName ?? {}),
-                servicesName: canonical,
-                hostTitle: canonical,
-                pendingApplyName: null,
-                refusedName: current,
-                taintedObservedTitle: null,
-              };
-            });
-          }
-        } catch {}
-      }
+      });
     }
   }
 
@@ -1909,6 +2232,7 @@ export class SessionRuntime {
     const entry = this.sessions.get(conversationId);
     if (retiredCurrent) {
       this.stopTyping(conversationId, { clearMarker: true });
+      this.clearAutoTitleTimer(conversationId);
       if (entry) entry.cachedSource = null;
     }
     try { await api.controlAck(frame.idempotency_key); } catch {}
@@ -3380,6 +3704,20 @@ export class SessionRuntime {
       void this.enqueueNameSync(conversationId, () => this.syncHostSessionName(conversationId)).catch(() => {});
     }
 
+    // Bounded wait so masons_status reflects recent host renames or birth reconciliation immediately
+    // without aborting an in-flight display-metadata POST if Services is slow.
+    const canSyncName =
+      !ensureError &&
+      reg?.state === 'active' &&
+      this.sessions.has(conversationId) &&
+      declaration.runtime_capabilities.includes(SESSION_NAME_APPLY_CAPABILITY);
+    if (canSyncName && Number.isFinite(this.statusNameSyncWaitMs) && this.statusNameSyncWaitMs > 0) {
+      const pendingSync = this.nameSyncQueues.get(conversationId);
+      if (pendingSync) {
+        await Promise.race([pendingSync.catch(() => {}), sleep(this.statusNameSyncWaitMs, signal)]);
+      }
+    }
+
     let identityPart;
     try {
       const id = await api.identity({ signal });
@@ -3490,6 +3828,12 @@ export class SessionRuntime {
       clearTimeout(this.nameSyncTimer);
       this.nameSyncTimer = null;
     }
+    if (this.reclaimTimer) {
+      clearTimeout(this.reclaimTimer);
+      this.reclaimTimer = null;
+    }
+    for (const t of this.autoTitleTimers.values()) clearTimeout(t);
+    this.autoTitleTimers.clear();
     if (this.sleepCheckTimer) {
       clearInterval(this.sleepCheckTimer);
       this.sleepCheckTimer = null;

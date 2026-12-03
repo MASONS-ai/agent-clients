@@ -1,5 +1,6 @@
 import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
+import { redactActivityText } from './activity.mjs';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const PROBE_CONVERSATION_ID = '00000000-0000-4000-8000-000000000000';
@@ -53,6 +54,9 @@ export function parseLoopbackAddress(rawAddr) {
   return `http://${url.host}`;
 }
 
+const SERVICES_FORBIDDEN_NAME_RE = /[@:/]/u;
+const SERVICES_LETTER_OR_DIGIT_RE = /[\p{L}\p{N}]/u;
+
 /**
  * Sanitize and normalize a conversation/session title for both Services -> Host and Host -> Services.
  * Preserves ZWNJ/ZWJ (compound emoji & scripts), strips controls/BiDi/format/Tag chars, collapses whitespace,
@@ -68,6 +72,52 @@ export function sanitizeSessionTitle(raw, { maxLength = MAX_SESSION_TITLE_LENGTH
   return cleaned;
 }
 
+const stripAutoTitle = (value) => value
+  .replace(UNSAFE_TITLE_CHARS_RE, ' ')
+  .replace(/[@:/]+/gu, ' ')
+  .replace(/\s+/gu, ' ')
+  .trim();
+
+/**
+ * Check whether a title satisfies Services' session-naming grammar (no stripped unsafe control/BiDi chars,
+ * NFKC fold forbids `@`, `:`, `/`, and requires at least one Unicode letter or digit).
+ */
+export function isValidServicesSessionName(raw, { maxLength = MAX_SESSION_TITLE_LENGTH } = {}) {
+  const cleaned = sanitizeSessionTitle(raw, { maxLength });
+  if (!cleaned || cleaned !== raw.replace(/\s+/gu, ' ').trim()) return false;
+  const fold = cleaned.normalize('NFKC');
+  return !SERVICES_FORBIDDEN_NAME_RE.test(fold) && SERVICES_LETTER_OR_DIGIT_RE.test(fold);
+}
+
+/**
+ * Normalize an auto-generated host title (state.summary) for Services submission:
+ * scrubs likely secrets across both raw and NFKC-folded text before bounding to <= 80 UTF-16 code units,
+ * replaces Services-forbidden `@ : /` (including NFKC fullwidth forms) with spaces, and verifies Services grammar.
+ * Rejects summaries where secret redaction triggered rather than publishing a redacted placeholder.
+ */
+export function sanitizeAutoSessionTitle(raw, { maxLength = MAX_SESSION_TITLE_LENGTH } = {}) {
+  if (typeof raw !== 'string' || !raw.isWellFormed()) return null;
+  const redactedRaw = redactActivityText(raw, Number.MAX_SAFE_INTEGER);
+  const redactedFold = redactActivityText(raw.normalize('NFKC'), Number.MAX_SAFE_INTEGER);
+  if (!redactedRaw || !redactedFold || redactedRaw.includes('[REDACTED]') || redactedFold.includes('[REDACTED]')) {
+    return null;
+  }
+  let cleaned = stripAutoTitle(redactedRaw);
+  const fold = cleaned.normalize('NFKC');
+  if (SERVICES_FORBIDDEN_NAME_RE.test(fold)) {
+    cleaned = stripAutoTitle(fold);
+  }
+  if (cleaned.length > maxLength) {
+    let cut = '';
+    for (const ch of cleaned) {
+      if (cut.length + ch.length > maxLength) break;
+      cut += ch;
+    }
+    cleaned = cut.trim();
+  }
+  return isValidServicesSessionName(cleaned, { maxLength }) ? cleaned : null;
+}
+
 function projectConversation(raw, fallbackId) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw fault('conversation_service_unreadable');
@@ -76,10 +126,15 @@ function projectConversation(raw, fallbackId) {
   const id = typeof conv.id === 'string' && UUID_RE.test(conv.id) ? conv.id.toLowerCase() : fallbackId;
   const annotations = conv.annotations && typeof conv.annotations === 'object' ? conv.annotations : {};
   const state = conv.state && typeof conv.state === 'object' ? conv.state : {};
-  const rawTitle = typeof annotations.title === 'string' ? annotations.title : null;
+  const hasExplicitRaw = typeof annotations.title === 'string' && annotations.title.trim().length > 0;
+  const explicitTitle = hasExplicitRaw ? sanitizeSessionTitle(annotations.title) : null;
+  const autoTitle = !hasExplicitRaw ? sanitizeAutoSessionTitle(state.summary) : null;
+  const title = explicitTitle ?? autoTitle;
+  const titleSource = explicitTitle !== null ? 'explicit' : (autoTitle !== null ? 'auto' : null);
   return {
     id,
-    title: rawTitle !== null ? sanitizeSessionTitle(rawTitle) : null,
+    title,
+    titleSource,
     archived: annotations.archived === true,
     runState: typeof state.runState === 'string' && state.runState.trim() ? state.runState.trim() : null,
   };
@@ -315,7 +370,7 @@ export function createConversationServiceClient({
         { signal, timeoutMs: reqTimeoutMs },
       );
       const projected = projectConversation(raw, id);
-      if (projected.title !== null) return projected;
+      if (projected.titleSource === 'explicit') return projected;
       return this.getConversation(id, { signal, timeoutMs: reqTimeoutMs });
     },
   };
