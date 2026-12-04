@@ -1,9 +1,10 @@
-import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { UUID_RE, fault } from './store.mjs';
 
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
+const TAINT_TAIL_BYTES = 65536;
 const REMOTE_ENVELOPE_MARKER = '[MASONS INBOUND MESSAGE]';
 export const SIDECAR_WAKE_PREFIX = '[MASONS WAKE]';
 export const SIDECAR_WAKE_PROMPT = `${SIDECAR_WAKE_PREFIX} A new MASONS message arrived. Read the injected message and respond via masons_send if appropriate.`;
@@ -239,16 +240,98 @@ export function isRemoteTouchStep(step) {
   return false;
 }
 
+export function readLastTranscriptStepIndex(transcriptPath) {
+  if (!transcriptPath) return -1;
+  let fd;
+  let needsFullFallback = false;
+  try {
+    fd = openSync(transcriptPath, fsConstants.O_RDONLY | O_NOFOLLOW);
+    const st = fstatSync(fd);
+    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+    if (!st.isFile() || st.nlink !== 1 || (uid !== null && st.uid !== uid)) {
+      return -1;
+    }
+    if (st.size === 0) return -1;
+
+    const len = Math.min(st.size, TAINT_TAIL_BYTES);
+    const offset = st.size - len;
+    const buf = Buffer.allocUnsafe(len);
+    let pos = 0;
+    while (pos < len) {
+      const n = readSync(fd, buf, pos, len - pos, offset + pos);
+      if (n <= 0) break;
+      pos += n;
+    }
+    const rawSlice = buf.subarray(0, pos);
+    let start = 0;
+    if (offset > 0) {
+      const firstNl = rawSlice.indexOf(0x0a);
+      // Scan raw bytes before UTF-8 decode so multi-byte sequences across the 64 KB cut are never corrupted.
+      if (firstNl < 0 || firstNl === rawSlice.length - 1) {
+        needsFullFallback = true;
+      } else {
+        start = firstNl + 1;
+      }
+    }
+
+    if (!needsFullFallback) {
+      const lines = rawSlice.subarray(start).toString('utf8').split('\n');
+      let maxStepIndex = -1;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line);
+          if (isPlainObject(parsed)) {
+            if (!Number.isSafeInteger(parsed.step_index) || parsed.step_index < 0) {
+              needsFullFallback = true;
+              break;
+            }
+            if (parsed.step_index > maxStepIndex) maxStepIndex = parsed.step_index;
+          }
+        } catch {
+          // Tolerate a partial trailing line at EOF; any earlier corrupt JSON falls back.
+          if (i < lines.length - 1) {
+            needsFullFallback = true;
+            break;
+          }
+        }
+      }
+      if (!needsFullFallback) {
+        if (maxStepIndex >= 0) {
+          return maxStepIndex;
+        }
+        needsFullFallback = true;
+      }
+    }
+  } catch {
+    // Fail directly on open/symlink/security errors without retrying full read (prevents symlink-swap TOCTOU).
+    return -1;
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch {}
+    }
+  }
+
+  if (needsFullFallback) {
+    const parsed = readTranscriptSteps(transcriptPath);
+    if (!parsed.ok || parsed.steps.length === 0) return -1;
+    let maxStep = -1;
+    for (let i = 0; i < parsed.steps.length; i++) {
+      const idx = stepNumber(parsed.steps[i], i);
+      if (idx > maxStep) maxStep = idx;
+    }
+    return maxStep;
+  }
+  return -1;
+}
+
 /**
  * Mark a conversation turn as remote-tainted in durable state.
  */
 export function markRemoteTaint(store, conversationId, { reason, transcriptPath, artifactsDir, brainRoots } = {}) {
   const located = locateTranscriptPath(conversationId, { transcriptPath, artifactsDir, brainRoots });
-  const parsed = located ? readTranscriptSteps(located) : { ok: false, steps: [] };
-  let highestStep = -1;
-  if (parsed.ok && parsed.steps.length > 0) {
-    highestStep = stepNumber(parsed.steps[parsed.steps.length - 1], parsed.steps.length - 1);
-  }
+  const highestStep = located ? readLastTranscriptStepIndex(located) : -1;
   const nowIso = new Date().toISOString();
   store.updateChat(conversationId, (chat) => {
     const prev = chat.taint ?? { tainted: false, lastRemoteTouchStepIndex: -1, lastRemoteTouchAt: null, lastClearedUserStepIndex: -1, reason: null };

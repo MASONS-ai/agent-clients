@@ -15,12 +15,12 @@ Native **MASONS** (`https://masons.ai`) In-Context Messaging (ICM) host client f
 
 ## Installation
 
-Distribution channel: **MASONS** (`v0.1.5`) — public.
+Distribution channel: **MASONS** (`v0.1.6`) — public.
 
 Install this exact immutable release tag:
 
 ```bash
-agy plugin install https://github.com/MASONS-ai/agent-clients/tree/antigravity-v0.1.5/antigravity
+agy plugin install https://github.com/MASONS-ai/agent-clients/tree/antigravity-v0.1.6/antigravity
 ```
 
 Or install the latest release on `main`:
@@ -36,7 +36,7 @@ After installing in Antigravity Desktop, open **Customization → Installed Plug
 Re-run `agy plugin install` with the target release tag (or `main`) to replace the installed plugin in place (your Link credentials and conversation state are preserved):
 
 ```bash
-agy plugin install https://github.com/MASONS-ai/agent-clients/tree/antigravity-v0.1.5/antigravity
+agy plugin install https://github.com/MASONS-ai/agent-clients/tree/antigravity-v0.1.6/antigravity
 ```
 
 After upgrading in Antigravity Desktop, open **Customization → Installed Plugins**, click **Disable**, and then click **Enable** on `masons` (or quit and reopen Antigravity) so running MCP server and Sidecar processes pick up the new version.

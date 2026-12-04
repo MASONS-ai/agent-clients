@@ -3,12 +3,13 @@
 // is running, and session_attached_pull (without presence_v1) on bare CLI so non-wakeable sessions
 // never falsely advertise online presence.
 export const CONVERSATION_TYPING_CAPABILITY = 'conversation_typing_v1';
+export const EXPLICIT_SESSION_MODEL_CAPABILITY = 'runtime-explicit-session-model-v1';
 export const PRESENCE_CAPABILITY = 'presence_v1';
 export const SESSION_NAME_APPLY_CAPABILITY = 'session_name_apply_v1';
 
 export const ANTIGRAVITY_CAPABILITIES = Object.freeze([
   'background_exchange_v1',
-  'runtime-explicit-session-model-v1',
+  EXPLICIT_SESSION_MODEL_CAPABILITY,
   CONVERSATION_TYPING_CAPABILITY,
 ]);
 

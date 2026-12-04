@@ -14,9 +14,16 @@ import {
   markRemoteTaint,
 } from './caller.mjs';
 import { canonicalStateRoot } from './channel.mjs';
-import { CONVERSATION_TYPING_CAPABILITY, declarationFromRegistration } from './declaration.mjs';
+import { CONVERSATION_TYPING_CAPABILITY, EXPLICIT_SESSION_MODEL_CAPABILITY, declarationFromRegistration } from './declaration.mjs';
 import { readSettings } from './owner.mjs';
-import { computeReplyTo, renderInboundEnvelope, verifyPresentedInTranscript } from './presentation.mjs';
+import {
+  computeReplyTo,
+  formatSessionAddress,
+  formatSessionIdentityHint,
+  normalizeCanonicalHandle,
+  renderInboundEnvelope,
+  verifyPresentedInTranscript,
+} from './presentation.mjs';
 import { Services, closeSharedAgents } from './services.mjs';
 import { StateStore } from './store.mjs';
 
@@ -365,7 +372,8 @@ export async function reconcileInFlight({
   const budgetSignal = AbortSignal.timeout(HOOK_RECONCILE_BUDGET_MS);
   const chat = store.readChat(conversationId);
   const inFlight = (chat.inbox ?? []).filter((r) => r.phase === 'in_flight');
-  const located = inFlight.length > 0
+  const identityInFlight = chat.lastInjectedIdentity?.phase === 'in_flight' ? chat.lastInjectedIdentity : null;
+  const located = (inFlight.length > 0 || identityInFlight !== null)
     ? locateTranscriptPath(conversationId, { transcriptPath, artifactsDir, brainRoots })
     : null;
   const cred = readSettings(store).credential;
@@ -436,6 +444,43 @@ export async function reconcileInFlight({
     }
   }
 
+  if (identityInFlight) {
+    const check = located
+      ? verifyPresentedInTranscript(located, {
+        preOffset: identityInFlight.preOffset ?? 0,
+        expectedText: identityInFlight.renderedText,
+        requirePlannerComplete: false,
+      })
+      : { verified: false };
+    store.updateChat(conversationId, (c) => {
+      const cur = c.lastInjectedIdentity;
+      if (
+        !cur ||
+        cur.phase !== 'in_flight' ||
+        cur.preOffset !== identityInFlight.preOffset ||
+        cur.nodeId !== identityInFlight.nodeId ||
+        cur.endpointId !== identityInFlight.endpointId ||
+        cur.sessionAddress !== identityInFlight.sessionAddress
+      ) {
+        return c;
+      }
+      const base = {
+        nodeId: cur.nodeId,
+        endpointId: cur.endpointId,
+        sessionAddress: cur.sessionAddress,
+      };
+      if (check.verified) {
+        c.lastInjectedIdentity = { ...base, phase: 'confirmed' };
+      } else {
+        const attempts = (cur.attempts ?? 0) + 1;
+        c.lastInjectedIdentity = attempts >= MAX_PRESENTATION_ATTEMPTS
+          ? { ...base, phase: 'settled' }
+          : { ...base, phase: 'pending', attempts };
+      }
+      return c;
+    });
+  }
+
   // Opportunistically retry any previously stranded unacked presented receipts within remaining hook budget.
   if (!budgetSignal.aborted) {
     const unacked = (store.readChat(conversationId).inbox ?? [])
@@ -496,6 +541,48 @@ function isSubagentPayload(payload, conversationId) {
     return true;
   }
   return false;
+}
+
+function resolvePendingSessionIdentity(chat, credential) {
+  if (!credential?.token || !credential?.node) return null;
+  const reg = chat?.registration;
+  const endpointId = reg?.response?.endpoint_id;
+  if (reg?.state !== 'active' || !endpointId || reg.nodeId !== credential.node) return null;
+  const caps = Array.isArray(reg.response?.runtime_capabilities) ? reg.response.runtime_capabilities : [];
+  if (!caps.includes(EXPLICIT_SESSION_MODEL_CAPABILITY)) return null;
+  if (reg.response?.runtime_inbound_model?.session_visibility === 'hidden') return null;
+
+  const observed = (
+    chat.observedIdentity?.endpointId === endpointId &&
+    chat.observedIdentity?.nodeId === credential.node
+  ) ? chat.observedIdentity : null;
+  if (observed?.topology === 'single_session') return null;
+
+  const regHandle = normalizeCanonicalHandle(reg.response?.node_handle);
+  const credHandle = normalizeCanonicalHandle(credential.handle);
+  if (regHandle && credHandle && regHandle !== credHandle) return null;
+  const effectiveHandle = regHandle ?? credHandle;
+  if (!effectiveHandle) return null;
+
+  const rawName = (observed && Object.hasOwn(observed, 'sessionName'))
+    ? observed.sessionName
+    : reg.response?.session_naming?.name;
+  const sessionAddress = formatSessionAddress(rawName, effectiveHandle);
+  if (!sessionAddress) return null;
+
+  const prev = chat.lastInjectedIdentity;
+  const sameTarget = (
+    prev?.nodeId === credential.node &&
+    prev?.endpointId === endpointId &&
+    prev?.sessionAddress === sessionAddress
+  );
+  if (sameTarget && ['confirmed', 'settled', 'in_flight'].includes(prev.phase)) {
+    return null;
+  }
+  const attempts = sameTarget && prev.phase === 'pending' && Number.isSafeInteger(prev.attempts)
+    ? prev.attempts
+    : 0;
+  return { nodeId: credential.node, endpointId, sessionAddress, attempts };
 }
 
 function parseIsoMs(value) {
@@ -767,6 +854,7 @@ export async function handleHookEvent(event, payload, {
     }
 
     let cleanOwnerAuth = null;
+    let sessionIdentityHint = null;
     if (unambiguousTypingTarget) {
       try {
         store.writeTypingMarker(conversationId, unambiguousTypingTarget);
@@ -776,19 +864,27 @@ export async function handleHookEvent(event, payload, {
       store.clearTypingMarker(conversationId);
     } else if (!hasAnyInFlight) {
       // Cheap pre-checks before parsing full transcript: only run evaluateTurnAuthority if a typing
-      // marker exists OR this root conversation has an active registration eligible for activity reporting.
+      // marker exists, this root conversation is eligible for activity reporting, or a pending
+      // Session identity hint needs leftover taint verification.
       const hasTypingMarker = store.readTypingMarker(conversationId) !== null;
       const held = readSettings(store);
       const curChat = store.readChat(conversationId);
+      const isRootSession = !isSubagentPayload(payload, conversationId);
       const canReportActivity =
-        !isSubagentPayload(payload, conversationId) &&
+        isRootSession &&
         !isActivityReportingDisabled() &&
         Boolean(held.credential?.token && held.credential?.node) &&
         curChat.registration?.state === 'active' &&
         Boolean(curChat.registration.response?.endpoint_id) &&
         curChat.registration.nodeId === held.credential.node;
+      const pendingIdentity = (isRootSession && !deadLetterNotice)
+        ? resolvePendingSessionIdentity(curChat, held.credential)
+        : null;
+      const needsTaintCheckForIdentity = Boolean(
+        pendingIdentity && curChat.taint?.tainted === true && curChat.taint?.activeWake !== true,
+      );
 
-      if (hasTypingMarker || canReportActivity) {
+      if (hasTypingMarker || canReportActivity || needsTaintCheckForIdentity) {
         const auth = evaluateTurnAuthority(store, conversationId, {
           transcriptPath: located ?? transcriptPath,
           artifactsDir,
@@ -798,6 +894,32 @@ export async function handleHookEvent(event, payload, {
           cleanOwnerAuth = canReportActivity ? auth : null;
           if (hasTypingMarker) store.clearTypingMarker(conversationId);
         }
+      }
+
+      if (pendingIdentity) {
+        // Atomically re-verify all preconditions (including fresh settings credential) inside one lock.
+        store.updateChat(conversationId, (c) => {
+          const activeInbox = (c.inbox ?? []).some((r) => r.phase === 'pending' || r.phase === 'in_flight');
+          if (activeInbox || c.taint?.tainted === true || c.taint?.activeWake === true) {
+            return c;
+          }
+          const latestCred = readSettings(store).credential;
+          const resolved = resolvePendingSessionIdentity(c, latestCred);
+          if (!resolved) return c;
+          const rendered = formatSessionIdentityHint(resolved.sessionAddress, config.label);
+          if (!rendered) return c;
+          c.lastInjectedIdentity = {
+            nodeId: resolved.nodeId,
+            endpointId: resolved.endpointId,
+            sessionAddress: resolved.sessionAddress,
+            phase: 'in_flight',
+            preOffset,
+            renderedText: rendered,
+            attempts: resolved.attempts,
+          };
+          sessionIdentityHint = rendered;
+          return c;
+        });
       }
     }
 
@@ -814,17 +936,23 @@ export async function handleHookEvent(event, payload, {
       });
       // Strictly plain systemMessage with NO metadata field.
       injectSteps.push({ systemMessage: { systemMessage: claimed.text } });
-    } else if (cleanOwnerAuth) {
-      await reportTranscriptActivityBestEffort({
-        store,
-        conversationId,
-        transcriptPath: located ?? transcriptPath,
-        artifactsDir,
-        brainRoots,
-        includeAssistantReply: false,
-        auth: cleanOwnerAuth,
-        makeServices,
-      });
+    } else {
+      if (sessionIdentityHint) {
+        // Strictly factual plain systemMessage (zero metadata, zero remote taint).
+        injectSteps.push({ systemMessage: { systemMessage: sessionIdentityHint } });
+      }
+      if (cleanOwnerAuth) {
+        await reportTranscriptActivityBestEffort({
+          store,
+          conversationId,
+          transcriptPath: located ?? transcriptPath,
+          artifactsDir,
+          brainRoots,
+          includeAssistantReply: false,
+          auth: cleanOwnerAuth,
+          makeServices,
+        });
+      }
     }
     return injectSteps.length > 0 ? { injectSteps } : {};
   }

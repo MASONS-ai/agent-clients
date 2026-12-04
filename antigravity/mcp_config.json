@@ -13,6 +13,12 @@
         },
         "masons_look": {
           "eager": true
+        },
+        "masons_connections": {
+          "eager": true
+        },
+        "masons_status": {
+          "eager": true
         }
       }
     }

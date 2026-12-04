@@ -1,6 +1,8 @@
 import http from 'node:http';
 import https from 'node:https';
+import { sanitizeSessionTitle } from './conversation-service.mjs';
 import { ANTIGRAVITY_DECLARATION, assertEffectiveDeclaration } from './declaration.mjs';
+import { CANONICAL_HANDLE_RE, hasReservedFramingMarker, sanitizeServicesSessionLabel } from './presentation.mjs';
 import { connectWebSocket } from './ws-client.mjs';
 
 export const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
@@ -9,16 +11,17 @@ export const MAX_INBOUND_CONTENT_BYTES = 65536;
 export const MAX_SEND_BYTES = 40960;
 const SEND_MEDIA = 'application/vnd.masons.icm-messaging-v2+json';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
-const DEFAULT_CONNECT_TIMEOUT_MS = 6000;
+const DEFAULT_CONNECT_TIMEOUT_MS = 2000;
+const RETRY_CONNECT_TIMEOUT_MS = 5000;
 
 function createSharedAgent(AgentCtor) {
   return new AgentCtor({
     keepAlive: true,
-    keepAliveMsecs: 15000,
+    keepAliveMsecs: 10000,
     maxSockets: 6,
     maxFreeSockets: 4,
     scheduling: 'lifo',
-    timeout: 50000,
+    timeout: 20000,
   });
 }
 
@@ -762,14 +765,17 @@ function parseSessionIdentity(raw) {
     throw new Refusal('session_identity_unreadable');
   }
   const self = {};
-  if (optionalText(selfRaw.name) !== undefined) self.name = selfRaw.name;
-  if (optionalText(selfRaw.host_label) !== undefined) self.host_label = selfRaw.host_label;
+  const selfName = sanitizeServicesSessionLabel(selfRaw.name);
+  if (selfName !== undefined) self.name = selfName;
+  const hostLabel = sanitizeSessionTitle(selfRaw.host_label);
+  if (hostLabel && hostLabel.length <= 32 && !hasReservedFramingMarker(hostLabel)) self.host_label = hostLabel;
   if (selfRaw.node !== undefined && isPlainObject(selfRaw.node)) {
-    const h = optionalText(selfRaw.node.handle);
-    if (h !== undefined) {
+    const rawHandle = typeof selfRaw.node.handle === 'string' ? selfRaw.node.handle.trim().toLowerCase() : '';
+    if (CANONICAL_HANDLE_RE.test(rawHandle)) {
+      const displayName = sanitizeSessionTitle(selfRaw.node.display_name);
       self.node = {
-        handle: h,
-        ...(optionalText(selfRaw.node.display_name) !== undefined && { display_name: selfRaw.node.display_name }),
+        handle: rawHandle,
+        ...(displayName && !hasReservedFramingMarker(displayName) && { display_name: displayName }),
       };
     }
   }
@@ -783,7 +789,7 @@ function parseSessionIdentity(raw) {
         notShown++;
         continue;
       }
-      const name = optionalText(row.name);
+      const name = sanitizeServicesSessionLabel(row.name);
       siblings.push({
         ...(name !== undefined && { name }),
         state: row.state,
@@ -896,8 +902,9 @@ export class Services {
         };
         if (this.usePooledNodeHttp) {
           // Fail fast on wedged TCP/TLS handshakes for early attempts so retries dial a clean socket quickly.
+          const connectCap = attempt === 0 ? DEFAULT_CONNECT_TIMEOUT_MS : RETRY_CONNECT_TIMEOUT_MS;
           fetchOpts.connectTimeout = attempt + 1 < maxAttempts
-            ? Math.min(DEFAULT_CONNECT_TIMEOUT_MS, this.requestTimeoutMs)
+            ? Math.min(connectCap, this.requestTimeoutMs)
             : this.requestTimeoutMs;
         }
         const response = await this.fetch(url, fetchOpts);
@@ -1013,11 +1020,28 @@ export class Services {
   }
 
   async identity({ signal } = {}) {
-    const identity = record(await this.request('me/identity', undefined, { method: 'GET', signal }));
-    const principal = record(await this.request('whoami', undefined, { method: 'GET', signal }));
+    const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) ac.abort();
+    let rawIdentity;
+    let rawPrincipal;
+    try {
+      [rawIdentity, rawPrincipal] = await Promise.all([
+        this.request('me/identity', undefined, { method: 'GET', signal: ac.signal }),
+        this.request('whoami', undefined, { method: 'GET', signal: ac.signal }),
+      ]);
+    } catch (error) {
+      ac.abort();
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+    const principal = record(rawPrincipal);
     if (principal.subjectType !== 'agent-runtime' || principal.carrier !== 'runtime-api-key' || principal.subjectId !== this.credential.node) {
       throw new Refusal('link_principal_mismatch');
     }
+    const identity = record(rawIdentity);
     const node = record(identity.node);
     return {
       node: this.credential.node,

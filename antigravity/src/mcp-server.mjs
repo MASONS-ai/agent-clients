@@ -95,13 +95,14 @@ export function buildToolDefinitions(config) {
     },
     {
       name: 'masons_look',
-      description: `${net}: Read what this session can see on ${net}: oversized inbound message body, conversations, history, vacant rooms, directory nodes, reachable sessions, passive profile view, self identity & siblings, send outcome, or link state.`,
+      description: `${net}: Read what this session can see on ${net}: oversized inbound message body, conversations, history, vacant rooms, directory lookup (nodes, agents), reachable sessions, passive profile view, self identity & siblings, send outcome, or link state.`,
       inputSchema: {
         type: 'object',
         properties: {
           at: {
             type: 'string',
             enum: ['message', 'conversations', 'history', 'rooms', 'nodes', 'agents', 'reachable', 'profile', 'me', 'outcome', 'link'],
+            description: 'What to inspect. Directory: "nodes" searches Human and Agent Nodes by name or handle/prefix (discovery grants no connection or send permission); "agents" searches published Agents only by capability/intent — never for person/handle lookup. Use "profile" (to: "@handle") on demand for relationship, pending request, or profile details.',
           },
           to: { type: 'string', description: 'Optional party, Session, or handle filter for history, reachable, or profile.' },
           self: { type: 'boolean', description: 'Set true with at: "profile" to passively view your own Node or Session profile.' },
@@ -110,8 +111,8 @@ export function buildToolDefinitions(config) {
           with: { type: 'string', description: 'Optional counterparty filter for at: "conversations".' },
           last_from: { type: 'string', enum: ['me', 'them'], description: 'Optional last-speaker filter for at: "conversations".' },
           since: { type: 'string', description: 'Optional ISO-8601 datetime with timezone (Z or ±HH:MM) filter for at: "conversations".' },
-          q: { type: 'string', description: 'Search query for nodes or agents.' },
-          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          q: { type: 'string', description: 'Query for "nodes" (Display Name or handle/prefix, 2–40 chars, optional leading @) or "agents" (capability/intent).' },
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Max rows (1–50 for nodes/agents, 1–100 for conversations).' },
           next: { type: 'boolean', description: 'Set true to fetch the next page when a prior call returned more: true.' },
         },
         required: ['at'],
