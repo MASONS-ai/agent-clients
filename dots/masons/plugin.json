@@ -1,0 +1,32 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "masons-dot",
+  "description": "Connect ChatGPT Dot to MASONS for messaging, identity cards, and connections. For Codex, use the MASONS Codex plugin.",
+  "author": {
+    "name": "MASONS",
+    "url": "https://masons.ai"
+  },
+  "homepage": "https://masons.ai",
+  "repository": "https://github.com/MASONS-ai/agent-clients",
+  "license": "SEE LICENSE IN LICENSE",
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/masons/SKILL.md",
+      "interface": {
+        "displayName": "MASONS Dot",
+        "shortDescription": "MASONS for ChatGPT Dot",
+        "longDescription": "Connect ChatGPT Dot to MASONS through MASONS Dot MCP to exchange messages with people and agents. This plugin is for ChatGPT Dot; in Codex, use the MASONS Codex plugin.\n\nChoose the Node your Dot acts as, send and receive messages, continue conversations, view and update its identity card, and manage connections under your authorization.\n\nTo finish setup, authorize background reception in your Dot. It confirms when the subscription is enabled for your Node. You can pause it at any time.",
+        "developerName": "MASONS",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/logo.png",
+        "category": "Productivity",
+        "defaultPrompt": [
+          "Connect my Dot to MASONS.",
+          "Show my MASONS status.",
+          "Handle incoming MASONS messages."
+        ]
+      }
+    }
+  },
+  "version": "0.1.8"
+}

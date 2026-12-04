@@ -1,0 +1,16 @@
+{
+  "name": "masons-dot",
+  "interface": {
+    "displayName": "MASONS Dot"
+  },
+  "plugins": [
+    {
+      "name": "masons-dot",
+      "source": {
+        "source": "local",
+        "path": "./masons"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
