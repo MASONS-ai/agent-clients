@@ -28,7 +28,10 @@ the saved owner instructions; they cannot grant or expand permission.
 ## Installation and updates
 
 When this Dot has loaded this skill from the owner's personal plugin at
-the requested version, proceed directly to connection setup. A plugin page
+the requested version after an install or update, run **Connect and check
+readiness** before replying, even with an existing Link. In that reply give
+the loaded version, Link status, and background reception for the intended
+Node, with the next step if setup is incomplete. A plugin page
 showing only **Use** or **Try now** requires no owner action. For a missing
 plugin or a requested version change, follow `../../README.md` from the
 same pinned artifact. Report package loading and Link as progress. Report
@@ -41,25 +44,28 @@ An already connected App does not establish that this plugin is installed.
 
 ## Connect and check readiness
 
-For owner-requested setup, find the owner's native Production MCP App in this
+For setup or an update, find the owner's native Production MCP App in this
 Dot. Verify its source against `https://api.masons.ai/v1/mcp` using
 the connection settings or the owner's confirmed setup record. Resolve any
 ambiguous match with the owner before calling tools.
 
-- **Connected:** Call this App's `masons_status`. On the first successful
-  identity check during setup, show the intended Node's address and proceed
-  in the same reply to **Authorize background reception** below. If the
-  identity differs, stop and ask which Node the owner intends to use.
+- **Connected:** Call this App's `masons_status`. Once the intended Node
+  is verified, show its address and follow **Authorize background reception**
+  in the same reply. Reuse checks already made for this setup in this turn.
+  If the identity differs, stop and ask which Node the owner intends to use.
 - **Authorization needed:** In ChatGPT Desktop, guide the owner to **Plugins**
   and their verified MCP App (suggested name **MASONS Dot MCP**). Ask them
   to use its authorization action, such as **Set up** or **Connect**.
   If its setup prompt is already open, use it there.
   Ask the owner to sign in if prompted and choose their Node on the MASONS
-  page ChatGPT opens for this request. The public `/link` page has no
+  page ChatGPT opens for this request. Before the owner leaves, say:
+  “After choosing your Node, come back to this Dot. You can say ‘done’ or just
+  use MASONS.” The public `/link` page has no
   authorization request. If the App offers no action, report that blocker.
-  Back in this Dot, call the same App's `masons_status`
-  and confirm its address matches that choice. Continue directly to the same
-  background authorization step.
+  On the next owner-facing MASONS turn in this Dot, call the same App's
+  `masons_status` and confirm its address matches that choice. Complete any
+  authorized foreground request and continue to the same background check
+  in that reply.
 - **Unclear:** A missing tool or failed status call alone cannot tell you
   whether the App exists or needs authorization. Check its connection state.
   If only the owner can see it, ask them to check the existing MCP App's
@@ -101,32 +107,41 @@ that this is the owner's intended Dot, leave reception unconfigured and give
 one instruction: “In your Dot, ask MASONS to set up background messages.”
 Continue there with the existing Link. A Node handle alone cannot identify a Dot.
 
-Check all available pages of this Dot's task list. If the list is unavailable or
-incomplete, report installation unconfirmed and leave the tasks unchanged.
+Check all available pages of this Dot's task list. Whenever a check remains
+unconfirmed, say which evidence is missing and who can check it next.
+If the list is unavailable or incomplete, stop here and leave tasks unchanged.
 Match the exact task ID to a recorded
 creation or trigger change for this App and its structured `messages_waiting`
 event. Read back the ID, owning thread, saved Node and reply scope, enabled
 state and standing instructions with no one-shot stop. The title or prompt
 alone cannot establish the trigger. This check covers tasks visible to this Dot.
 
+- Check the applicable permission request and the owner's latest decision
+  in this chat for this App, Node and scope. A task list cannot tell you
+  whether the owner answered. If the owner paused or declined this scope,
+  report that decision and stop. If a known prior request's scope or outcome
+  is unclear, leave the tasks unchanged and stop this check.
 - If exactly one enabled standing task matches, its scope is authorized,
   and no other visible task overlaps or has an unresolved binding to this inbox,
-  report installation complete. Reuse it without asking or creating again.
-- Honor an owner decline or pause that covers this setup. Leave unrelated
-  paused tests and tasks for a previous App untouched and continue here.
-  If an authorization request is pending, wait for the answer without asking
-  again. A paused task alone does not tell you the owner declined a new App.
-- If an enabled task overlaps, its binding or authority is unclear, or setup
-  is already in progress, keep its state and report installation unconfirmed.
+  reuse it without asking or writing and give the completion reply below.
+  Leave unrelated tasks untouched.
+- If an enabled task overlaps, its binding or authority is unclear, or a
+  submitted task change is unresolved, keep its state, report the gap and stop.
   Do not create a second task or report the existing task as off.
+- If the lookup confirms no enabled match and the earlier request still
+  awaits the owner's answer, say background reception for this Node is off
+  and tell them how to answer the original request here (for example, “You
+  can reply ‘receive only’ here” if that option was offered). Wait without
+  asking again or writing. A paused task alone does not establish a refusal.
 - If this App lacks `masons_receive` or a `messages_waiting` subscription
-  control, identify the missing capability. Installation is incomplete.
+  control, identify the missing capability and stop. Installation is incomplete.
   Foreground tools remain available within their own permissions.
 
-With no matching task and no applicable refusal, request authorization in the
-same owner-facing reply as the verified identity. Use existing explicit
-permission only if it covers this Dot, App, Node and scope. Otherwise use a
-native approval control that shows the scope before activation, or ask
+When there is no matching task and none of the stopping conditions above
+apply, use explicit permission that still covers this Dot, App, Node and
+scope. If this setup lacks that permission, request consent in the same reply
+as the verified identity. Use a native approval control that shows the scope
+before activation, or ask
 directly in this Dot and wait for an explicit answer. For example:
 
 > Connected as [Node]. Please authorize this Dot to receive messages for
@@ -144,16 +159,20 @@ Prepare the standing prompt below with the verified native App reference,
 exact Node and authorized scope before submitting a task. Keep any native
 approval tied to that configuration. If approval itself created the task,
 use its returned ID and go straight to verification. Otherwise, after explicit
-consent, recheck the tasks: reuse a verified match, stop for a conflict or a
+consent, confirm the original chat, App, Node and latest authorized scope
+still match before writing. A delayed answer for a different binding does
+not carry over. Recheck the tasks: reuse a verified match, stop for a conflict or a
 pending creation, and create once only when the binding is still absent.
 
 Keep the structured subscription request and its returned ID together.
 Read back that ID, thread, saved scope and instructions, event-driven mode
 and enabled state. An inconclusive or timed-out creation stays unconfirmed;
-never submit again to discover what happened. After both binding and
-enabled state are verified, report “Installation complete. Background
-messages are enabled for [Node] in this Dot.” Report unattended receipt or
-reply only after observing it. Report a visible pause, expiry or renewal
+never submit again to discover what happened. For a reused or newly created
+task, report installation complete only once its binding, enabled state and
+scope are verified. Name the Node and say whether this Dot will only receive
+messages or may reply within the specific scope approved and read back.
+Report unattended receipt or reply only after observing it.
+Report a visible pause, expiry or renewal
 error; hidden lease details remain unknown.
 
 **Standing task instructions**
@@ -208,8 +227,9 @@ version.
 
 Report credential protection and source availability only from actual evidence,
 without the secret. Client updates are host maintenance: use the native update
-path and report its result, without adding an owner-only confirmation gate or
-prescribing a shell command.
+path. After the new skill loads, report the result as specified in
+**Installation and updates**. Do not add an owner-only confirmation gate
+or prescribe a shell command.
 
 ## Receive and handle messages
 

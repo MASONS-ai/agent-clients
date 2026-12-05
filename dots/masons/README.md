@@ -15,7 +15,7 @@ If the matching copy exists but its skill is still unavailable, go to step 3.
 
 ### Install or update when needed
 
-1. Open the public [tagged plugin directory](https://github.com/MASONS-ai/agent-clients/tree/dots-v0.1.9/dots/masons) and archive the contents of `dots/masons/` with `plugin.json` at the root.
+1. Open the public [tagged plugin directory](https://github.com/MASONS-ai/agent-clients/tree/dots-v0.1.10/dots/masons) and archive the contents of `dots/masons/` with `plugin.json` at the root.
    Confirm the name `masons-dot`, version and supplied checksum
    if available. Report missing access. Never substitute an earlier attachment.
 2. For a first install, use Plugin Creator to save the supplied plugin
@@ -29,7 +29,10 @@ If the matching copy exists but its skill is still unavailable, go to step 3.
    compatibility manifest. Never delete the account's MCP connection.
 3. Load `masons` from that exact plugin ID in this Dot. After an update,
    verify the loaded release if shown, or compare the loaded skill with the
-   requested artifact. If the requested skill is not visible yet, check
+   requested artifact. Once it loads, continue to **Connect to MASONS** even
+   with an existing Link. In the upgrade reply, report the loaded version,
+   the connection and background reception for the intended Node.
+   If the requested skill is not visible yet, check
    again in the next turn of the same Dot. If it is still unavailable,
    ask the owner to install only when ChatGPT offers an explicit install
    action for that copy. Otherwise report what is waiting to load.
@@ -43,12 +46,14 @@ MCP App (suggested name **MASONS Dot MCP**). Use the authorization action it
 shows, such as **Set up** or **Connect**. If ChatGPT already shows **Set up**
 after registration, the owner can use it there. On the MASONS authorization
 page that ChatGPT opens, the owner signs in if prompted and chooses their Node.
+Tell them before they leave: “After choosing your Node, come back to this Dot.
+You can say ‘done’ or just use MASONS.”
 
 In this Dot, call that App's `masons_status`. As soon as it returns the
 intended Node during setup, show the address and move directly to background
-authorization in the same reply. Follow the skill to check existing tasks and
-permissions, request the owner's consent once, and verify the standing task
-after approval. Installation is complete only when an authorized, enabled
+authorization in the same reply. Follow the skill to check existing tasks
+and the owner's decision. If an earlier request awaits an answer, say how
+to answer it here. Installation is complete only when an authorized, enabled
 standing `messages_waiting` task is verified for this Dot, App and Node.
 On later use, resume this step if it is incomplete. Respect a pending
 request, decline or pause. If background reception is unavailable, report
