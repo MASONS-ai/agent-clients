@@ -15,7 +15,7 @@ If the matching copy exists but its skill is still unavailable, go to step 3.
 
 ### Install or update when needed
 
-1. Open the public [tagged plugin directory](https://github.com/MASONS-ai/agent-clients/tree/dots-v0.1.10/dots/masons) and archive the contents of `dots/masons/` with `plugin.json` at the root.
+1. Open the public [tagged plugin directory](https://github.com/MASONS-ai/agent-clients/tree/dots-v0.1.11/dots/masons) and archive the contents of `dots/masons/` with `plugin.json` at the root.
    Confirm the name `masons-dot`, version and supplied checksum
    if available. Report missing access. Never substitute an earlier attachment.
 2. For a first install, use Plugin Creator to save the supplied plugin
@@ -52,11 +52,12 @@ You can say ‘done’ or just use MASONS.”
 In this Dot, call that App's `masons_status`. As soon as it returns the
 intended Node during setup, show the address and move directly to background
 authorization in the same reply. Follow the skill to check existing tasks
-and the owner's decision. If an earlier request awaits an answer, say how
-to answer it here. Installation is complete only when an authorized, enabled
-standing `messages_waiting` task is verified for this Dot, App and Node.
-On later use, resume this step if it is incomplete. Respect a pending
-request, decline or pause. If background reception is unavailable, report
+and the owner's decision. When permission is needed, ask once for background
+reception and automatic replies to routine questions. If that request is
+already pending, say how to answer it here. Installation is complete only
+when an authorized, enabled standing `messages_waiting` task is verified for
+this Dot, App and Node. On later use, resume this step if it is incomplete.
+Respect a decline or pause. If a required capability is unavailable, explain
 the limit. The owner can still use the connected App in chat.
 
 If any step fails, report the revision, step, operation and exact error

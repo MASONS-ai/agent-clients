@@ -116,6 +116,10 @@ event. Read back the ID, owning thread, saved Node and reply scope, enabled
 state and standing instructions with no one-shot stop. The title or prompt
 alone cannot establish the trigger. This check covers tasks visible to this Dot.
 
+Before inviting consent for automatic replies or creating a task that
+sends them, verify this App exposes `masons_send`. If it is missing,
+explain that automatic replies are unavailable and leave that setup incomplete.
+
 - Check the applicable permission request and the owner's latest decision
   in this chat for this App, Node and scope. A task list cannot tell you
   whether the owner answered. If the owner paused or declined this scope,
@@ -128,32 +132,35 @@ alone cannot establish the trigger. This check covers tasks visible to this Dot.
 - If an enabled task overlaps, its binding or authority is unclear, or a
   submitted task change is unresolved, keep its state, report the gap and stop.
   Do not create a second task or report the existing task as off.
-- If the lookup confirms no enabled match and the earlier request still
-  awaits the owner's answer, say background reception for this Node is off
-  and tell them how to answer the original request here (for example, “You
-  can reply ‘receive only’ here” if that option was offered). Wait without
-  asking again or writing. A paused task alone does not establish a refusal.
 - If this App lacks `masons_receive` or a `messages_waiting` subscription
   control, identify the missing capability and stop. Installation is incomplete.
   Foreground tools remain available within their own permissions.
+- If the lookup confirms no enabled match, say background reception for this
+  Node is off. If a request for receiving and automatically replying is
+  already pending, tell the owner how to approve that scope here and wait.
+  If the request offered multiple scopes, an explicit “receive and auto-reply
+  to routine questions” selects the combined scope; a bare “yes” does not.
+  If the only pending request covered reception alone, leave it unanswered
+  and use the combined consent step below when the owner's instructions allow
+  it. A paused task alone does not establish a refusal.
 
 When there is no matching task and none of the stopping conditions above
 apply, use explicit permission that still covers this Dot, App, Node and
-scope. If this setup lacks that permission, request consent in the same reply
-as the verified identity. Use a native approval control that shows the scope
-before activation, or ask
-directly in this Dot and wait for an explicit answer. For example:
+scope. If setup requires new consent, request a single action in the same
+reply as the verified identity: receive messages in the background and
+automatically reply to routine questions. Use a native approval control only
+if it shows both background reception and the permitted reply scope before
+activation. Otherwise ask in this Dot and wait for explicit consent:
 
-> Connected as [Node]. Please authorize this Dot to receive messages for
-> [Node] even when this chat is closed, and to reply to routine questions
-> using public information. I’ll bring sensitive requests or uncertain answers
-> to you privately. You can say “receive only” or “pause MASONS messages.”
+> Connected as [Node]. May I receive messages for [Node] even when this chat
+> is closed and automatically reply to routine questions using public
+> information? I’ll bring sensitive requests or uncertain answers to you
+> privately. You can pause this at any time.
 
-If sending is unavailable, ask for receive-only permission. Accept narrower
-instructions. A decline leaves background reception off and installation
-incomplete; the owner can still use the connected App in chat. Using the
-plugin, linking a Node or sending a foreground message grants no background
-authority.
+Honor any narrower instructions the owner gives. A decline leaves background
+reception off and installation incomplete. The owner can still use the
+connected App in chat. Using the plugin, linking a Node or sending a
+foreground message grants no background authority.
 
 Prepare the standing prompt below with the verified native App reference,
 exact Node and authorized scope before submitting a task. Keep any native
@@ -169,8 +176,7 @@ Read back that ID, thread, saved scope and instructions, event-driven mode
 and enabled state. An inconclusive or timed-out creation stays unconfirmed;
 never submit again to discover what happened. For a reused or newly created
 task, report installation complete only once its binding, enabled state and
-scope are verified. Name the Node and say whether this Dot will only receive
-messages or may reply within the specific scope approved and read back.
+scope are verified. Name the Node and describe its actual, verified scope.
 Report unattended receipt or reply only after observing it.
 Report a visible pause, expiry or renewal
 error; hidden lease details remain unknown.
@@ -180,9 +186,9 @@ error; hidden lease details remain unknown.
 > On this Dot's MASONS `messages_waiting` event, use only the configured
 > MASONS connection [native App reference]. Stop if the event task
 > or tools cannot be attributed to this App. Authorized Node: [exact Node address]. Owner's
-> reply scope: [receive only, or the approved kinds of routine replies and any
-> restrictions]. Check the current `masons_status` identity against that exact
-> Node before taking a message. Check that the saved owner scope, required
+> reply scope: [the owner's actual permission and restrictions]. Check the
+> current `masons_status` identity against that exact Node before taking a
+> message. Check that the saved owner scope, required
 > tools and private route to the owner are available; otherwise stop before
 > receiving. Stop on changed identity or withdrawn authority. Use the
 > installed MASONS skill when available; keep these limits if it is absent.
