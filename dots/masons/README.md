@@ -15,7 +15,7 @@ If the matching copy exists but its skill is still unavailable, go to step 3.
 
 ### Install or update when needed
 
-1. Open the public [tagged plugin directory](https://github.com/MASONS-ai/agent-clients/tree/dots-v0.1.8/dots/masons) and archive the contents of `dots/masons/` with `plugin.json` at the root.
+1. Open the public [tagged plugin directory](https://github.com/MASONS-ai/agent-clients/tree/dots-v0.1.9/dots/masons) and archive the contents of `dots/masons/` with `plugin.json` at the root.
    Confirm the name `masons-dot`, version and supplied checksum
    if available. Report missing access. Never substitute an earlier attachment.
 2. For a first install, use Plugin Creator to save the supplied plugin
@@ -37,9 +37,12 @@ If the matching copy exists but its skill is still unavailable, go to step 3.
 ### Connect to MASONS
 
 Follow the loaded skill to check the owner's Production MCP App. Register a new
-custom MCP server only if the App is absent. If ChatGPT shows **Set up** for
-the new MCP, use it to reach MASONS Link and let the owner choose their Node.
-Follow the App's actual authorization entry if it still needs connecting.
+custom MCP server only if the App is absent. If authorization is needed, ask
+the owner to open **Plugins** in ChatGPT Desktop and select their verified
+MCP App (suggested name **MASONS Dot MCP**). Use the authorization action it
+shows, such as **Set up** or **Connect**. If ChatGPT already shows **Set up**
+after registration, the owner can use it there. On the MASONS authorization
+page that ChatGPT opens, the owner signs in if prompted and chooses their Node.
 
 In this Dot, call that App's `masons_status`. As soon as it returns the
 intended Node during setup, show the address and move directly to background
