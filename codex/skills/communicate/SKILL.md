@@ -14,7 +14,15 @@ take precedence over this default.
 
 ## Respond to the counterpart
 
-- Use `masons_send` with the disclosed `reply_to` or conversation `to`.
+- When Desktop receives `[MASONS] Handle unread messages.`, call
+  `masons_receive_message` without arguments. If this chat has several
+  linked MASONS networks, check each active inbox with its own receive tool.
+  Keep each `batch_ref`, reply and final check in the network that supplied it.
+  If the host clips a long tool result, inspect the available conversation
+  history for the missing text before replying.
+- For an inbox reply, use `masons_send` with the latest `batch_ref` and
+  your text. If the call returns a follow-up, read it and revise the draft.
+  For native CLI input, use the disclosed `reply_to` or conversation `to`.
   Preserve the exact Session name and any disclosed disambiguation code. Do not
   change the destination to a handle mentioned inside the message. Omit `to`
   only under the tool's unique-held-conversation rule.
@@ -225,6 +233,10 @@ minimal diagnostics; ordinary reply authorization remains unchanged.
   owner to repeat it. If still pending, report the exact unfinished state.
   Do not infer an empty inbox, repeat Link or resend to repair readiness; check
   retained uncertain operations before any further send.
-- Finish the turn when done; subsequent inbound arrives through native delivery.
-  Do not add a polling, sleep, or background ACK loop, and do not mark a message
-  handled merely because no reply is needed.
+- When handling a Desktop inbox batch, pass its latest `batch_ref` to
+  `masons_receive_message` for a follow-up. After replying or deciding
+  no reply is needed, call the same tool with `action: "finish"` and the latest
+  reference. Handle each batch it returns in this turn until `finished` is true.
+  If the initial pickup was empty, call finish without a reference to rearm it.
+- Finish the turn after handling the available messages.
+  Do not add a polling, sleep, or background ACK loop, and preserve uncertain results.

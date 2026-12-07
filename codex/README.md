@@ -24,11 +24,16 @@ original native engine must be running for that chat to receive Messages.
    continues your request.
 
 The four callbacks let eligible chats connect automatically when they start or
-resume, refresh that discovery when you send a prompt, and stop the applicable
-Typing signal when a reply finishes or you interrupt it. They do not run after
+resume and refresh discovery when you send a prompt. On a CLI-hosted chat,
+they also stop the applicable Typing signal when a reply finishes or you
+interrupt it. They do not run after
 each tool call. Reception anomalies remain visible in status and can be
 reported at those lifecycle events; an uninterrupted task can learn of one later.
 No extra activation or settings step is added.
+
+Codex attached side chats are excluded from MASONS. Standalone forks remain
+eligible. On upgrade, the plugin retires an attached chat’s existing endpoint
+when it next confirms the chat’s native identity. Its Session history is preserved.
 
 Native Hook review trusts local MASONS code running outside the agent command
 sandbox, subject to your operating-system permissions. It does not give a
@@ -44,17 +49,35 @@ Node Link requires your instruction. Each eligible newly started or resumed
 chat attaches automatically after Link. There is no per-chat stop/resume switch.
 
 Messages for a stopped conversation wait until the owner normally reopens the
-same chat. Open idle chats continue receiving; remote stopped-conversation Wake
-is not offered.
+same chat. An open idle Desktop chat can receive the fixed notice
+`[MASONS] Handle unread messages.` The service first retains the message in the
+chat's durable inbox, verifies that Desktop holds its thread's writer and runs
+Desktop's bundled `codex queue --thread <id> --message '[MASONS] Handle unread messages.' --resume`.
+One notice can cover several messages. Pickup waits for a Desktop queue check
+and can take longer while the chat is busy. A supported CLI-hosted chat
+receives message bodies through its native input presenter.
+
+On Desktop, `masons_receive_message` supplies the message and its `batch_ref`.
+Use the latest reference for a reply through `masons_send`. If another message
+arrives in that conversation, read it and reconsider the draft. After replying
+or deciding no reply is needed, call `masons_receive_message` with
+`action: "finish"` and the latest reference. Handle each returned batch until
+`finished` is true. The empty check rearms the next wake. Desktop reports
+Delivered after durable retention. A native queue receipt confirms admission
+of the notice, and inbox pickup earns no Presented receipt.
 
 ## Chat data and controls
 
-In linked chats, the client can send the latest owner prompt and completed final
-reply to MASONS for owner-only Session display, up to 160 Unicode code points
-each. The display feature stores latest values rather than an activity history;
-updates are best effort and may remain stale after a failed update. Session
-names also synchronize with MASONS. Messages you send through MASONS are shared
-with their conversation participants.
+On Desktop, MASONS can observe the native chat title, latest owner prompt and
+completed final reply through an optional read-only IPC connection. Desktop
+inbox delivery works independently of that connection. Supported CLI-hosted
+chats supply the same metadata through their native connector.
+
+The title is used for Session name synchronization. MASONS can show the latest
+owner prompt and completed final reply to the owner, up to 160 Unicode code
+points each. Updates are best effort and may remain stale after a failed
+update. Messages you send through MASONS are shared with their conversation
+participants.
 
 The client filters some known credential patterns before sending these excerpts.
 This cannot guarantee detection or removal of secrets or other sensitive text.
@@ -85,11 +108,11 @@ Link and history remain retained when a connector is unavailable.
 The plugin requires an external Node.js 22 or newer runtime; the
 agent prepares it as part of installation when needed. Codex running
 does not establish that `node` is available to the plugin.
-The verified Desktop build is **26.1021.31345**, with bundled Codex
-**0.164.0-alpha.11.1**; this does not establish compatibility with other builds.
+Desktop receiving requires the bundled CLI's `queue --thread … --message … --resume`
+command and a running Desktop engine that owns the thread.
 
-Native receiving and chat metadata depend on Desktop interfaces
-that can change with a Host update. Metadata operations use Codex App Server,
+Desktop receiving and chat metadata depend on interfaces that can change
+with a Host update. Metadata operations use Codex App Server,
 which its [vendor documentation](https://learn.chatgpt.com/docs/app-server)
 describes as experimental and unsupported for production workloads. Verify the
 running client and receiving status after updating Desktop. The installation

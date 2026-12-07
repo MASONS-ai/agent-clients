@@ -8,7 +8,18 @@
       "cwd": ".",
       "env_vars": [
         "CODEX_HOME"
-      ]
+      ],
+      "tools": {
+        "masons_receive_message": {
+          "output_token_limit": 65536
+        },
+        "masons_send": {
+          "output_token_limit": 65536
+        },
+        "masons_choose_session": {
+          "output_token_limit": 65536
+        }
+      }
     }
   }
 }
