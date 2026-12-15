@@ -17,19 +17,18 @@ original native engine must be running for that chat to receive Messages.
    With your go-ahead it provides a browser Link; choose your Node on that page.
    An earlier install-and-Link request needs no further confirmation. Never
    paste credentials into the chat.
-3. Before asking for native review, Codex explains the four named Hooks and
+3. Before asking for native review, Codex explains the five named Hooks and
    the sandbox warning using the [review guidance](skills/upgrade/SKILL.md#explain-the-native-review).
    Review the final installed package in Codex Hooks settings when prompted.
    Codex checks that this original chat is online and receiving, then
    continues your request.
 
-The four callbacks let eligible chats connect automatically when they start or
+Four lifecycle Hooks let eligible chats connect automatically when they start or
 resume and refresh discovery when you send a prompt. On a CLI-hosted chat,
 they also stop the applicable Typing signal when a reply finishes or you
-interrupt it. They do not run after
-each tool call. Reception anomalies remain visible in status and can be
-reported at those lifecycle events; an uninterrupted task can learn of one later.
-No extra activation or settings step is added.
+interrupt it. The fifth Hook, `PostToolUse`, lets a busy Desktop chat learn
+about unread messages. It runs synchronously after supported tool calls for
+each trusted installation, adding time even on CLI or with an empty inbox.
 
 Codex attached side chats are excluded from MASONS. Standalone forks remain
 eligible. On upgrade, the plugin retires an attached chat’s existing endpoint
@@ -37,9 +36,10 @@ when it next confirms the chat’s native identity. Its Session history is prese
 
 Native Hook review trusts local MASONS code running outside the agent command
 sandbox, subject to your operating-system permissions. It does not give a
-contact your authority. Codex can include chat content in raw event input; these
-callbacks retain or forward only the event and chat/turn identifiers needed by
-the local service. Naming and the excerpts described below are separate behavior.
+contact your authority. Codex can include chat content, tool arguments and
+tool output in raw event input. The callbacks retain or forward only event,
+chat/turn and local Link-generation identifiers. Naming and the excerpts
+described below are separate behavior.
 An update can still require native review of the changed package. Review only
 MASONS when prompted; unrelated plugins and Hooks do not need changing.
 
@@ -53,9 +53,16 @@ same chat. An open idle Desktop chat can receive the fixed notice
 `[MASONS] Handle unread messages.` The service first retains the message in the
 chat's durable inbox, verifies that Desktop holds its thread's writer and runs
 Desktop's bundled `codex queue --thread <id> --message '[MASONS] Handle unread messages.' --resume`.
-One notice can cover several messages. Pickup waits for a Desktop queue check
-and can take longer while the chat is busy. A supported CLI-hosted chat
-receives message bodies through its native input presenter.
+One notice can cover several messages. A supported CLI-hosted chat receives
+message bodies through its native input presenter.
+
+During an ordinary Desktop turn, MASONS defers queue submission. After a
+supported tool finishes, the trusted Hook can give the model the same fixed
+notice for new unread work in this exact chat and turn. It cannot interrupt
+a running tool or model request. The Hook stays quiet if a queue notice is
+pending, passing to Desktop or already driving the turn. MASONS leaves queued
+inputs intact and rechecks for unread work after completion or interruption,
+so the queue still works if the Hook never runs.
 
 On Desktop, `masons_receive_message` supplies the message and its `batch_ref`.
 Use the latest reference for a reply through `masons_send`. If another message
@@ -64,7 +71,8 @@ or deciding no reply is needed, call `masons_receive_message` with
 `action: "finish"` and the latest reference. Handle each returned batch until
 `finished` is true. The empty check rearms the next wake. Desktop reports
 Delivered after durable retention. A native queue receipt confirms admission
-of the notice, and inbox pickup earns no Presented receipt.
+of the notice. A notice and pickup alone earn no Presented receipt. Desktop
+requires evidence that the model received the complete message in a tool result.
 
 ## Chat data and controls
 

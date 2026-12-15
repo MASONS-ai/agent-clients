@@ -80,7 +80,7 @@ service again after activation as described below.
 
 ## Prepare the Node.js runtime
 
-The MCP server and all four Hooks run through the external `node` command and
+The MCP server and all five Hooks run through the external `node` command and
 require Node.js 22 or newer. A working Codex Desktop or native CLI does not
 establish that this command is available. Use the agent's own terminal tools
 for this preparation; MASONS tools do not need to be loaded first.
@@ -178,7 +178,7 @@ owner task. An ordinary upgrade needs no new Link or journal rewrite.
 Finish any required native Hook consent as part of this installation or upgrade,
 for the final installed artifact. Installing or enabling the plugin is separate
 from trusting its Hooks. Codex binds plugin Hook approval to the installed bundle;
-an update can require review even when the four Hook declarations are unchanged.
+an update can require review even when the Hook declarations are unchanged.
 
 Use the current Host's actual prompt or native Hooks panel for this selected
 plugin. An isolated App Server catalog, missing lifecycle record or receiver
@@ -190,9 +190,10 @@ confirmation or ask the owner to manage callbacks one by one.
 
 ### Explain the native review
 
-Explain the benefit first: eligible newly started or resumed chats can receive
-MASONS Messages automatically, and completion or interruption stops the
-applicable outgoing Typing signal. No per-chat activation is required.
+Eligible newly started or resumed chats can receive MASONS Messages
+automatically. A busy Desktop chat can learn about new messages during its
+current turn. Completion or interruption stops the applicable outgoing Typing
+signal. No per-chat activation is required.
 
 The native sandbox warning describes local plugin commands running outside the
 agent command sandbox, subject to operating-system permissions. The owner is
@@ -200,27 +201,30 @@ trusting the installed MASONS code. This does not give a remote Message sender
 the owner's authority. Do not describe this as risk-free or claim that every
 later action requires a new human approval.
 
-Codex supplies the raw event input, which can include chat content. The callback
-selects only event, chat/turn and local Link-generation identifiers to retain or
-forward; it does not retain or forward prompt or tool content from that input.
+Codex supplies the raw event input, which can include chat content, tool
+arguments and tool output. The callbacks retain or forward only event,
+chat/turn and local Link-generation identifiers.
 Session naming and the setup skill's owner-only prompt/final excerpt disclosure
 are separate client behavior, not the purpose of these callbacks. Keep those
 disclosures accurate rather than claiming that the whole plugin only sees IDs.
 
-The four native handler labels include this artifact's network name:
+The five native handler labels include this artifact's network name.
 
 | Event | Role |
 | --- | --- |
 | `SessionStart` | Discover this original chat when it starts or resumes. |
 | `UserPromptSubmit` | Refresh discovery as a fallback when owner input arrives. |
+| `PostToolUse` | Check for new unread work after a supported tool finishes in the original Desktop chat. |
 | `Stop` | Pause the applicable outgoing Typing signal on completion. |
 | `Interrupt` | Pause that Typing signal on interruption. |
 
-No PostToolUse callback is registered. Reception and Typing do not wait for a
-tool to finish. Retained anomalies remain readable in status; startup and
-owner input can inform the agent, while completion/interruption can show the
-native warning. During uninterrupted tool use, the agent may learn of an
-anomaly later. No extra timer, user check or notification step is required.
+`PostToolUse` runs synchronously for each trusted installation, adding time to
+supported tool calls even with an empty inbox or on CLI. Its only possible
+model context is `[MASONS] Handle unread messages.` on Desktop. CLI keeps its
+native input presenter. If no callback runs, Desktop can queue unread work
+after the turn ends or is interrupted. Trust alone does not prove the loaded
+chat ran a callback. Reception anomalies remain visible in status and through
+the lifecycle Hooks.
 
 Labels identify handlers in native review and settings. A slow Hook's existing temporary
 progress indicator may show its label; a quiet successful Hook adds no persistent

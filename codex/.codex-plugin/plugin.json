@@ -32,6 +32,6 @@
     "logo": "./assets/logo.png"
   },
   "mcpServers": "./.mcp.json",
-  "version": "0.1.75",
+  "version": "0.1.76",
   "repository": "https://github.com/MASONS-ai/agent-clients"
 }

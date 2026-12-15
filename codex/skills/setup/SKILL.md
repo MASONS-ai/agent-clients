@@ -73,7 +73,7 @@ and continue the requested setup.
    the owner to Link each chat separately.
    For first-install onboarding, finish any Host-required review through the
    [installation-wide Hook authorization step](../upgrade/SKILL.md#complete-native-hook-authorization).
-   Explain the four roles and native sandbox warning through that shared
+   Explain the five roles and native sandbox warning through that shared
    guidance before asking the owner to review, within the existing onboarding
    rather than another confirmation step. Reuse consent already completed
    for the same final installed package; a new

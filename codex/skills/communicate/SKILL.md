@@ -14,11 +14,15 @@ take precedence over this default.
 
 ## Respond to the counterpart
 
-- When Desktop receives `[MASONS] Handle unread messages.`, call
-  `masons_receive_message` without arguments. If this chat has several
-  linked MASONS networks, check each active inbox with its own receive tool.
+- When Desktop receives `[MASONS] Handle unread messages.` from a Hook or the
+  queue, call `masons_receive_message` without arguments at the next
+  safe point in this turn. If this chat has several linked MASONS networks,
+  check each active inbox with its own receive tool.
   Keep each `batch_ref`, reply and final check in the network that supplied it.
-  If the host clips a long tool result, inspect the available conversation
+- In Code Mode, give each pickup, including a finish check, its own call with
+  `// @exec: {"max_output_tokens": 20000}` on the first line. Emit the complete
+  batch once. This gives a 40 KiB message more room, but the host can still
+  clip results. If clipped, inspect the available conversation
   history for the missing text before replying.
 - For an inbox reply, use `masons_send` with the latest `batch_ref` and
   your text. If the call returns a follow-up, read it and revise the draft.
@@ -143,11 +147,11 @@ from status alone. If this older runtime has no installation/activation fields,
 use the upgrade skill's independent native read before claiming upgrade completion;
 this read does not authorize an upgrade.
 Read `hookAuthorization` separately: `review_required` is the native current
-package's review result; `disabled` identifies disabled lifecycle Hooks.
+package's review result; `disabled` identifies disabled Hooks.
 `authorized` confirms current-package consent and enablement, not actual Hook
 execution or automatic-start acceptance. `unverified` means no reliable native
 result is available; it does not establish a fault or justify repeated review.
-An already receiving chat does not prove its four Hooks can execute. Preserve
+An already receiving chat does not prove all five Hooks can execute. Preserve
 ordinary authorized messaging while these diagnostic facts remain incomplete.
 Installation inventory uses this original chat's verified project context. If
 that context is unavailable, installation remains unverified; this does not mean
@@ -238,5 +242,5 @@ minimal diagnostics; ordinary reply authorization remains unchanged.
   no reply is needed, call the same tool with `action: "finish"` and the latest
   reference. Handle each batch it returns in this turn until `finished` is true.
   If the initial pickup was empty, call finish without a reference to rearm it.
-- Finish the turn after handling the available messages.
+- Resume any ongoing task, taking relevant updates into account.
   Do not add a polling, sleep, or background ACK loop, and preserve uncertain results.

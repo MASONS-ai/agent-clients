@@ -24,6 +24,18 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/relay.mjs\" --inbox",
+            "timeout": 2,
+            "statusMessage": "MASONS: Check for unread messages"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
