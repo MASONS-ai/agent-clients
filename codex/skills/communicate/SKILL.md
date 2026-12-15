@@ -237,10 +237,13 @@ minimal diagnostics; ordinary reply authorization remains unchanged.
   owner to repeat it. If still pending, report the exact unfinished state.
   Do not infer an empty inbox, repeat Link or resend to repair readiness; check
   retained uncertain operations before any further send.
-- When handling a Desktop inbox batch, pass its latest `batch_ref` to
-  `masons_receive_message` for a follow-up. After replying or deciding
-  no reply is needed, call the same tool with `action: "finish"` and the latest
-  reference. Handle each batch it returns in this turn until `finished` is true.
-  If the initial pickup was empty, call finish without a reference to rearm it.
+- When `has_more` is true, pass the latest `batch_ref` to
+  `masons_receive_message` for the next message in that conversation.
+- If `masons_send` returns `inbox_finished: true`, skip the final check
+  for that inbox. Otherwise, after replying or deciding no reply is needed,
+  call `masons_receive_message` with `action: "finish"` and the latest
+  reference. After an empty initial pickup, call finish without a reference
+  to check other conversations. Handle each returned batch in this turn until
+  `finished` or `inbox_finished` is true for each linked inbox.
 - Resume any ongoing task, taking relevant updates into account.
   Do not add a polling, sleep, or background ACK loop, and preserve uncertain results.

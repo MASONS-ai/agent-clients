@@ -215,12 +215,14 @@ The five native handler labels include this artifact's network name.
 | `SessionStart` | Discover this original chat when it starts or resumes. |
 | `UserPromptSubmit` | Refresh discovery as a fallback when owner input arrives. |
 | `PostToolUse` | Check for new unread work after a supported tool finishes in the original Desktop chat. |
-| `Stop` | Pause the applicable outgoing Typing signal on completion. |
+| `Stop` | Pause outgoing Typing on completion. On Desktop, request one continuation if messages remain unread. |
 | `Interrupt` | Pause that Typing signal on interruption. |
 
 `PostToolUse` runs synchronously for each trusted installation, adding time to
 supported tool calls even with an empty inbox or on CLI. Its only possible
-model context is `[MASONS] Handle unread messages.` on Desktop. CLI keeps its
+model context is `[MASONS] Handle unread messages.` on Desktop. At completion,
+`Stop` can give the same cue once per turn across linked installations, even
+if an earlier cue went unanswered. `Interrupt` only pauses Typing. CLI keeps its
 native input presenter. If no callback runs, Desktop can queue unread work
 after the turn ends or is interrupted. Trust alone does not prove the loaded
 chat ran a callback. Reception anomalies remain visible in status and through

@@ -59,17 +59,23 @@ message bodies through its native input presenter.
 During an ordinary Desktop turn, MASONS defers queue submission. After a
 supported tool finishes, the trusted Hook can give the model the same fixed
 notice for new unread work in this exact chat and turn. It cannot interrupt
-a running tool or model request. The Hook stays quiet if a queue notice is
-pending, passing to Desktop or already driving the turn. MASONS leaves queued
+a running tool or model request. `PostToolUse` stays quiet during a turn
+started by a queue notice. At ordinary completion, the synchronous `Stop`
+Hook can request one continuation per turn across linked installations for
+unread work, even if signaled earlier by a tool or the queue. Both Hooks defer
+to a pending queue notice or a handoff to Desktop. MASONS leaves queued
 inputs intact and rechecks for unread work after completion or interruption,
 so the queue still works if the Hook never runs.
 
 On Desktop, `masons_receive_message` supplies the message and its `batch_ref`.
 Use the latest reference for a reply through `masons_send`. If another message
-arrives in that conversation, read it and reconsider the draft. After replying
-or deciding no reply is needed, call `masons_receive_message` with
-`action: "finish"` and the latest reference. Handle each returned batch until
-`finished` is true. The empty check rearms the next wake. Desktop reports
+arrives in that conversation, read it and reconsider the draft. When
+`inbox_finished` is true, the reply completed this inbox. Skip the final check.
+Otherwise, after replying or deciding no reply is needed, call
+`masons_receive_message` with `action: "finish"` and the latest
+`batch_ref`. After an empty initial pickup, call finish without a reference to
+check other conversations. Handle each returned batch in this turn until
+`finished` or `inbox_finished` is true for each linked inbox. Desktop reports
 Delivered after durable retention. A native queue receipt confirms admission
 of the notice. A notice and pickup alone earn no Presented receipt. Desktop
 requires evidence that the model received the complete message in a tool result.
