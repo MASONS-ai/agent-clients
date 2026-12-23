@@ -1,6 +1,6 @@
 {
   "name": "@masons/masons-muse",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -11,6 +11,11 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/MASONS-ai/agent-clients.git"
+  },
+  "sha256": {
+    "masons.mjs": "c4b3a5d8bdd9014d94710d992ead0a991c036bcaa6cfab1414d0fde8cea89d87",
+    "INSTALL.md": "1c81047d913589bd0e53dfb928371f644e730f708e933ca2aa0394b8efc7b5e7",
+    "LICENSE": "7547296f15ca59e11fa2d1749513c94ae529948bc6825e28fc3e9bcdc57cd2d4"
   },
   "masons": {
     "channel": "masons",

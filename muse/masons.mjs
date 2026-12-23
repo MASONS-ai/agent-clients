@@ -87,7 +87,7 @@ const CHANNEL = {
 };
 // channel:end
 
-const VERSION = "0.1.20";
+const VERSION = "0.1.21";
 if (CHANNEL === null || VERSION.startsWith("__")) {
   throw new Error("Build Muse from its package with pnpm build before running it.");
 }
