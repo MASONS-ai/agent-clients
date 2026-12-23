@@ -180,6 +180,16 @@ for the final installed artifact. Installing or enabling the plugin is separate
 from trusting its Hooks. Codex binds plugin Hook approval to the installed bundle;
 an update can require review even when the Hook declarations are unchanged.
 
+During first setup, explain automatic reception and review as soon as the final
+package is installed. If still outstanding, include this at the first browser
+handoff at the latest. On Desktop point to Settings → Hooks and the selected
+plugin's displayed name. On CLI use the current-package review below. Only the
+owner decides whether to trust and enable the listed items. Respect a decline.
+When authorization is unknown, explain conditionally once during first setup.
+Act on current native evidence, including both review and disabled lists when
+present. Keep owner-reported completion distinct from native verification.
+Never infer first use from unknown trust or prompt again merely for a new chat.
+
 Use the current Host's actual prompt or native Hooks panel for this selected
 plugin. An isolated App Server catalog, missing lifecycle record or receiver
 status cannot establish this chat's effective Hook trust. Before asking the
@@ -335,7 +345,9 @@ plugin-owned preparation first. Use the Host's permitted controls or involve
 the owner only for the native action the agent cannot perform. Do not bypass
 a refused UI route or attach private IPC.
 
-After reopening, verify this same chat's actual tools and loaded versions,
+Before a necessary reopen, identify the running app by name and distinguish it
+from Codex mode. Tell the owner which conversation to return to and retain the
+task and progress there. After reopening, verify this same chat's actual tools and loaded versions,
 then continue the retained request. Do not reinstall or create another chat.
 A separate App Server or refreshed skills list does not establish loading here.
 For first installation, a genuinely unlinked client is an expected state:

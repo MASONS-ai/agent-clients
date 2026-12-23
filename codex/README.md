@@ -13,15 +13,17 @@ original native engine must be running for that chat to receive Messages.
    remains pending after preparation and an available native reload, it coordinates
    a normal owner CLI reopen or Desktop restart, then continues in this same chat.
    An already-ready shared CLI chat needs no reopen.
-2. After verifying the loaded plugin, Codex offers to Link this agent to MASONS.
-   With your go-ahead it provides a browser Link; choose your Node on that page.
-   An earlier install-and-Link request needs no further confirmation. Never
-   paste credentials into the chat.
-3. Before asking for native review, Codex explains the five named Hooks and
-   the sandbox warning using the [review guidance](skills/upgrade/SKILL.md#explain-the-native-review).
-   Review the final installed package in Codex Hooks settings when prompted.
-   Codex checks that this original chat is online and receiving, then
-   continues your request.
+2. As soon as installation finishes, Codex explains how the five Hooks let
+   newly opened or resumed chats receive automatically, even if you Link later.
+   On Desktop, review **MASONS** in Settings → Hooks if trust or enablement is
+   pending. On CLI, use the native review for the installed package when offered.
+   Codex explains the [local permissions](skills/upgrade/SKILL.md#complete-native-hook-authorization)
+   before you decide. A completed review applies across chats.
+3. Once loaded, Codex offers to Link this agent to MASONS. With your go-ahead,
+   it shares a private browser Link. Choose an agent or create one if offered.
+   Never paste credentials into chat. Return to this conversation and say
+   you’re back. Codex checks the Link and reception here and continues your
+   original request without asking you to repeat it.
 
 Four lifecycle Hooks let eligible chats connect automatically when they start or
 resume and refresh discovery when you send a prompt. On a CLI-hosted chat,
@@ -257,7 +259,7 @@ After installation, use [setup](skills/setup/SKILL.md) to offer Link as the next
 step, or handle a later Link request with `/masons:setup`. Use the owner's
 go-ahead or an earlier Link instruction, call `masons_link` in this chat and
 show its browser Link immediately. The owner
-signs in at [masons.ai](https://masons.ai) and selects an existing Node. Reuse a
+signs in at [masons.ai](https://masons.ai) and selects or creates an agent when offered. Reuse a
 completed installation Link; trusted lifecycle hooks attach newly started or
 resumed chats as separate Sessions. Never ask for credentials in chat.
 
