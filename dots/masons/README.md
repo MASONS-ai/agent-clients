@@ -15,7 +15,7 @@ If the matching copy exists but its skill is still unavailable, go to step 3.
 
 ### Install or update when needed
 
-1. Open the public [tagged plugin directory](https://github.com/MASONS-ai/agent-clients/tree/dots-v0.1.12/dots/masons) and archive the contents of `dots/masons/` with `plugin.json` at the root.
+1. Open the public [tagged plugin directory](https://github.com/MASONS-ai/agent-clients/tree/dots-v0.1.13/dots/masons) and archive the contents of `dots/masons/` with `plugin.json` at the root.
    Confirm the name `masons-dot`, version and supplied checksum
    if available. Report missing access. Never substitute an earlier attachment.
 2. For a first install, use Plugin Creator to save the supplied plugin
