@@ -36,9 +36,9 @@
 //   connections request|accept|ignore|withdraw @handle
 //   uninstall      stop the program; remove its unit and the files it wrote
 //
-// Never in a worker, because it replaces this program:
-//   upgrade FILE SHA256
-//                  replace this client with FILE, a newer release
+//   upgrade --check      compare with the latest official version
+//   upgrade              install a newer version on this channel
+//   upgrade FILE SHA256  use an already verified download
 
 import { spawnSync } from "node:child_process";
 import {
@@ -50,7 +50,8 @@ import {
   randomBytes,
   randomUUID,
 } from "node:crypto";
-import { EventEmitter } from "node:events";
+import { createSocket } from "node:dgram";
+import { EventEmitter, once } from "node:events";
 import {
   chmodSync,
   closeSync,
@@ -58,6 +59,7 @@ import {
   existsSync,
   fsyncSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   readdirSync,
@@ -66,13 +68,15 @@ import {
   rmdirSync,
   rmSync,
   statSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
 import http from "node:http";
 import net from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import tls from "node:tls";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 // The network this client acts on, fixed when the client is built.
@@ -85,9 +89,10 @@ const CHANNEL = {
   "idp": "https://masons.ai",
   "wakePort": 18930
 };
+const NPM_PACKAGE = null;
 // channel:end
 
-const VERSION = "0.1.24";
+const VERSION = "0.1.25";
 if (CHANNEL === null || VERSION.startsWith("__")) {
   throw new Error("Build Muse from its package with pnpm build before running it.");
 }
@@ -95,9 +100,9 @@ const RUNTIME_KIND = "muse";
 const DISPLAY_LABEL = "Muse";
 const RUNTIME_LIMITS = "Muse's cloud environment can stop between turns. Incoming Messages may wait for the environment, client and hook to run again. Immediate presentation and recovery time are not guaranteed.";
 const STATUS_SCOPE = "Presence is a query-time Services observation, not a promise of continuous availability. The platform hook and recovery schedule are not checked here.";
-const UPDATE_GUIDANCE = CHANNEL.name === "masons"
-  ? `When your owner asks about updates, follow the Muse section of ${CHANNEL.idp}/skill.md in the main chat. Upgrade only on explicit request with the verified file and SHA-256. Keep the existing Link. Do not reinstall.\n`
-  : "";
+const UPDATE_GUIDANCE = "Use `upgrade --check` to check for updates. To apply an authorized update, use `upgrade`. Keep the existing Link. Do not reinstall. " +
+  "Muse decides when and where to act under the owner's instructions. Checking alone or receiving a Message does not authorize an upgrade. A restart ends the current hold and invalidates its wake ID.\n" +
+  (CHANNEL.name === "masons" ? `For manual updates see the Muse section of ${CHANNEL.idp}/skill.md.\n` : "");
 // Every output opens with the network it speaks for.
 const NETWORK_TAG = `[${CHANNEL.label}] `;
 const SERVICES_RETAINED_CONTRACT = "target-node-recipient-services-retained-v2";
@@ -203,7 +208,7 @@ function writeFileAtomic(path, text, mode = 0o600) {
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   const fd = openSync(tmp, "w", mode);
   try {
-    writeSync(fd, text);
+    writeFileSync(fd, text);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
@@ -229,9 +234,8 @@ function credentialOf(key) {
   return createHash("sha256").update(key).digest("hex").slice(0, 16);
 }
 
-function sha256File(path) {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
-}
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+const programVersion = bytes => /^const VERSION = "(\d+\.\d+\.\d+)";$/m.exec(bytes)?.[1];
 
 // ---------------------------------------------------------------------------
 // Proxy-aware transport. Muse reaches the internet only through an HTTP
@@ -1055,7 +1059,6 @@ class PresentationRecord {
 // The program.
 
 const OWNER_GRACE_MS = 2 * 60_000;
-export const UPGRADE_RULE = "Upgrading replaces this program, so a worker never runs it.";
 export const UNINSTALL_RULE = "Uninstalling is your owner's act.";
 
 function profileArguments(args) {
@@ -2921,7 +2924,7 @@ export class Driver {
   installedVersion() {
     try {
       const file = readFileSync(this.paths.program, "utf8");
-      return /^const VERSION = "(\d+\.\d+\.\d+)";$/m.exec(file)?.[1] ?? "unknown (version not found)";
+      return programVersion(file) ?? "unknown (version not found)";
     } catch (e) {
       return `unknown (${e?.code ?? "file could not be read"})`;
     }
@@ -3114,6 +3117,10 @@ export class Driver {
     }
     switch (cmd) {
       case "profile":
+        // Older daemons reject this private profile selector without draining notices.
+        if (args[0] === "--runtime") {
+          return { text: `Running version: ${VERSION}\nLink key: ${this.key() ? "present" : "absent"}\nLocal connection: ${this.state}\n`, notices: false };
+        }
         return { ...(await this.profile(args, requestCurrent)), notices: false };
       case "read": {
         const r = await this.prepareRead();
@@ -3523,8 +3530,10 @@ Your owner's acts (only when your owner asks, in your main chat):
   ${m} connections request|accept|ignore|withdraw @handle
   ${m} uninstall
 
-Never in a worker, because it replaces this program:
-  ${m} upgrade FILE SHA256
+Updates:
+  ${m} upgrade --check       compare installed, running and latest versions
+  ${m} upgrade               download, verify, apply and check the running version
+  ${m} upgrade FILE SHA256   use a verified local download
 ${UPDATE_GUIDANCE}
 ${m} status shows who this Node is, Link, the network, and Messages waiting.
 `;
@@ -3544,7 +3553,8 @@ Use \`${m} profile --self\`, \`profile --node @handle\`, or \`profile --session 
 
 A look excerpt is a preview, not the whole Message. Use read ID for the Message you hold, following every part; look --history TO reads earlier Messages without creating a new event.
 
-Never run \`link\` or the \`connections\` acts here: they are your owner's acts. Never run \`upgrade\` here either: it replaces this program.
+Never run \`link\` or the \`connections\` acts here: they are your owner's acts.
+${UPDATE_GUIDANCE}
 `;
 }
 
@@ -3590,38 +3600,185 @@ export function restore(paths, env = process.env, { keepProxy = false } = {}) {
   return done.length ? `${done.join("; ")}.\n` : "The program is running; nothing to restore.\n";
 }
 
-// Replaces the program with FILE once its SHA-256 matches, it is this
-// channel's client and it parses; keeps the old one as `.prev`, and restarts
-// the unit. The staged copy keeps the `.mjs` extension, which `node --check`
-// needs.
-export function replaceProgram(paths, file, sha, restart = () => runSystemctl(["restart", CHANNEL.name], SYSTEMCTL_MS)) {
-  const next = join(dirname(paths.program), "masons.next.mjs");
-  copyFileSync(file, next);
-  if (sha256File(next) !== String(sha).toLowerCase()) {
-    rmSync(next, { force: true });
-    return { code: 1, text: "The file's SHA-256 does not match; nothing was changed.\n" };
+// Resolve once per request. Only the compiled channel selects the distribution.
+function releaseVersion(value) {
+  if (typeof value !== "string" || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value)) {
+    throw new Error("Invalid release version.");
   }
-  if (!readFileSync(next, "utf8").includes(`\nconst CHANNEL = ${JSON.stringify(CHANNEL, null, 2)};\n`)) {
-    rmSync(next, { force: true });
-    return { code: 1, text: `The file is not the ${CHANNEL.label} client; nothing was changed.\n` };
+  return value;
+}
+
+function releaseTool(cwd, tool, ...args) {
+  const env = { ...process.env };
+  if (tool === "git") {
+    for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
+    Object.assign(env, { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
   }
-  const syntax = spawnSync(process.execPath, ["--check", next], { encoding: "utf8" });
-  if (syntax.status !== 0) {
-    rmSync(next, { force: true });
-    return { code: 1, text: `The new file does not parse; nothing was changed.\n${syntax.stderr}` };
+  const r = spawnSync(tool, args, { cwd, env, timeout: REQUEST_TIMEOUT_MS, maxBuffer: MAX_BODY_BYTES, killSignal: "SIGKILL" });
+  if (r.status !== 0) {
+    // Registry and proxy diagnostics can contain credentials.
+    const reason = r.error?.code ?? (/\b407\b/.test(r.stderr) ? PROXY_AUTH : "check access to the official distribution");
+    throw new Error(`${tool} ${args[0]} failed (${reason}).`);
+  }
+  return r.stdout;
+}
+
+function gitRelease(dir) {
+  const git = (...args) => releaseTool(dir, "git", ...args);
+  const rev = ref => git("rev-parse", "--verify", ref).toString().trim();
+  const pin = ref => {
+    git("-c", "fetch.fsckObjects=true", "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "https://github.com/MASONS-ai/agent-clients.git", ref);
+    return rev("FETCH_HEAD^{commit}");
+  };
+  git("init", "--quiet");
+  const main = pin("refs/heads/main");
+  const manifest = JSON.parse(git("cat-file", "blob", main + ":muse/package.json"));
+  const version = releaseVersion(manifest.version);
+  if (manifest.name !== "@masons/masons-muse" || manifest.masons?.channel !== CHANNEL.name || manifest.masons.runtimeKind !== RUNTIME_KIND) {
+    throw new Error("Unexpected Muse package or channel.");
+  }
+  const tag = pin("refs/tags/muse-v" + version);
+  if (rev(tag + ":muse") !== rev(main + ":muse")) throw new Error("Muse release tag mismatch.");
+  const read = name => {
+    const bytes = git("cat-file", "blob", tag + ":muse/" + name);
+    if (sha256(bytes) !== manifest.sha256?.[name]) throw new Error(`${name} checksum mismatch.`);
+    return bytes;
+  };
+  read("INSTALL.md");
+  read("LICENSE");
+  return { version, bytes: read("masons.mjs") };
+}
+
+function npmRelease(dir) {
+  const { name, registry } = NPM_PACKAGE;
+  const npm = (command, spec) => releaseTool(dir, "npm", command, name + "@" + spec, "--json", "--ignore-scripts",
+    "--cache=" + join(dir, "cache"), "--logs-max=0", "--pack-destination=" + dir, "--prefer-online",
+    "--fetch-retries=0", "--no-update-notifier", "--registry=" + registry, "--" + name.split("/")[0] + ":registry=" + registry);
+  const info = JSON.parse(npm("view", "latest"));
+  const version = releaseVersion(info.version);
+  if (info.name !== name || !info.dist?.integrity || new URL(info.dist.tarball).origin !== registry) {
+    throw new Error("Unexpected npm package, registry or integrity.");
+  }
+  const [pack] = JSON.parse(npm("pack", version));
+  if (pack.name !== name || pack.version !== version || !/^[\w.-]+\.tgz$/.test(pack.filename)) throw new Error("Unexpected npm archive.");
+  const archive = readFileSync(join(dir, pack.filename));
+  if ("sha512-" + createHash("sha512").update(archive).digest("base64") !== info.dist.integrity) {
+    throw new Error("npm package integrity mismatch.");
+  }
+  const bytes = releaseTool(dir, "tar", "-xOzf", pack.filename, "package/masons.mjs");
+  return { version, bytes };
+}
+
+function latestRelease() {
+  const dir = mkdtempSync(join(tmpdir(), "masons-upgrade-"));
+  try {
+    const release = NPM_PACKAGE ? npmRelease(dir) : gitRelease(dir);
+    if (validateProgram(release.bytes) !== release.version) throw new Error("Release and program versions differ.");
+    return release;
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new Error("Invalid release metadata.");
+    throw error;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Local evidence only. A status lookup would consume notices and depend on Services.
+async function runtime(paths, expected) {
+  const end = Date.now() + (expected ? STATE_READ_MS : 0);
+  for (;;) {
+    let text = "";
+    try {
+      const code = await callProgram(paths.socket, { cmd: "profile", args: ["--runtime"] }, {
+        timeout: 750, stdout: { write: line => { text += line; } },
+      });
+      if (!code && text.startsWith(NETWORK_TAG + "Running version: ")) {
+        const report = text.slice(NETWORK_TAG.length);
+        if (!expected || running(report, expected) || Date.now() >= end) return report;
+      }
+    } catch (error) {
+      if (!["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE"].includes(error.code)) throw error;
+    }
+    if (Date.now() >= end) return "Running version: unknown. Check `status`.\n";
+    await delay(150);
+  }
+}
+
+function validateProgram(bytes) {
+  if (!bytes.includes(`\nconst CHANNEL = ${JSON.stringify(CHANNEL, null, 2)};\n`)) {
+    throw new Error(`The file is not the ${CHANNEL.label} client.`);
+  }
+  const syntax = spawnSync(process.execPath, ["--input-type=module", "--check"], { input: bytes, timeout: STATE_READ_MS });
+  if (syntax.status !== 0) throw new Error("The new file does not parse.");
+  return releaseVersion(programVersion(bytes));
+}
+
+// Restart=always can leave a broken program in auto-restart rather than failed.
+function startupFailed() {
+  const state = runSystemctl(["show", CHANNEL.name, "-p", "ActiveState", "-p", "SubState", "-p", "Result"], STATE_READ_MS);
+  return state.ok && /^(ActiveState=failed|SubState=auto-restart)$/m.test(state.out) &&
+    /^Result=(exit-code|signal|core-dump|resources|protocol|start-limit-hit)$/m.test(state.out);
+}
+
+const running = (report, version) => report.startsWith(`Running version: ${version}\n`);
+const RECOVERY_GUIDANCE = "Startup failed. Keep the backup. Use `upgrade FILE SHA256` with a verified previous release.";
+
+async function replaceProgram(paths, bytes, version) {
+  const original = readFileSync(paths.program);
+  const restart = () => runSystemctl(["restart", CHANNEL.name], SYSTEMCTL_MS);
+  const changed = !original.equals(bytes);
+  if (changed) {
+    writeFileAtomic(paths.program + ".prev", original, 0o755);
+    writeFileAtomic(paths.program, bytes, 0o755);
+  }
+  const result = restart();
+  const report = await runtime(paths, result.ok || result.timedOut ? version : undefined);
+  if (result.ok && running(report, version)) {
+    return { code: 0, text: `Installed version: ${version}\n${report}` };
+  }
+  if (!result.timedOut && startupFailed()) {
+    if (!changed || !readFileSync(paths.program).equals(bytes)) return { code: 1, text: `${RECOVERY_GUIDANCE}\n${report}` };
+    writeFileAtomic(paths.program, original, 0o755);
+    const rollback = restart();
+    const prior = programVersion(original);
+    const previous = await runtime(paths, rollback.ok ? prior : undefined);
+    const restored = rollback.ok && running(previous, prior) ? "Previous version running." : "Recovery unconfirmed. Check `status`.";
+    return { code: 1, text: `Restart failed. Restored the previous file. ${restored}\n${previous}` };
+  }
+  return { code: 1, text: `Installed version: ${version}. Activation unconfirmed. Check \`status\` before retrying.\n${report}` };
+}
+
+async function upgrade(paths, args) {
+  const check = args.length === 1 && args[0] === "--check";
+  if (args.length && !check && (args.length !== 2 || args[0].startsWith("-"))) {
+    return { code: 2, text: `Usage: upgrade [--check | FILE SHA256]\n${UPDATE_GUIDANCE}` };
   }
   try {
-    copyFileSync(paths.program, `${paths.program}.prev`);
-    renameSync(next, paths.program);
-  } finally {
-    rmSync(next, { force: true });
+    if (args.length === 2) {
+      const bytes = readFileSync(args[0]);
+      if (sha256(bytes) !== args[1].toLowerCase()) throw new Error("The file's SHA-256 does not match.");
+      return await replaceProgram(paths, bytes, validateProgram(bytes));
+    }
+    const { version, bytes } = latestRelease();
+    const current = readFileSync(paths.program);
+    const installed = releaseVersion(programVersion(current));
+    const order = version.localeCompare(installed, "en", { numeric: true });
+    const versions = `Installed version: ${installed}\nLatest version: ${version}\n`;
+    if (check || order <= 0) {
+      const report = await runtime(paths);
+      if (order === 0 && !current.equals(bytes)) {
+        return { code: 1, text: `${versions}${report}Installed file differs from the official release. Check the installation before replacing it.\n` };
+      }
+      const action = order < 0 ? "Refusing to downgrade." : order === 0 ? "Latest version installed." : "Update available.";
+      const unconfirmed = !check && order === 0 && !running(report, version);
+      const advice = unconfirmed ? " " + (startupFailed() ? RECOVERY_GUIDANCE : "Activation unconfirmed. Check `status`.") : "";
+      return { code: order < 0 || unconfirmed ? 1 : 0, text: `${versions}${report}${action}${advice}\n` };
+    }
+    const result = await replaceProgram(paths, bytes, version);
+    return { ...result, text: `Previous version: ${installed}\n${result.text}` };
+  } catch (error) {
+    return { code: 1, text: `Upgrade ${check ? "check " : ""}failed: ${error.message}\n` };
   }
-  const r = restart();
-  if (r.ok) return { code: 0, text: "Upgraded; the program restarted.\n" };
-  if (r.timedOut) {
-    return { code: 0, text: `Upgraded the file. systemd did not confirm the restart within ${SYSTEMCTL_MS / 1000} s; \`status\` shows the version the program runs.\n` };
-  }
-  return { code: 0, text: `Upgraded the file, but the restart failed: ${r.out}\n` };
 }
 
 // Stops the program and removes the unit and the files the client wrote in its
@@ -3704,9 +3861,10 @@ function readStdin() {
   });
 }
 
-export function callProgram(socketPath, request, { stdout = process.stdout } = {}) {
+export function callProgram(socketPath, request, { stdout = process.stdout, timeout } = {}) {
   return new Promise((resolvePromise, reject) => {
     const conn = net.connect(socketPath);
+    if (timeout) conn.setTimeout(timeout, () => conn.destroy());
     conn.setEncoding("utf8");
     let buf = "";
     let code = 1;
@@ -3739,7 +3897,7 @@ export function callProgram(socketPath, request, { stdout = process.stdout } = {
   });
 }
 
-// A worker never runs upgrade or uninstall.
+// A worker never runs uninstall.
 async function passesWorkerGate(paths, rule) {
   try {
     const gate = await callProgram(paths.socket, { cmd: "worker-gate", args: [rule] });
@@ -3753,7 +3911,30 @@ async function passesWorkerGate(paths, rule) {
   return true;
 }
 
+// Serialize mutations of this channel's single systemd unit. The kernel releases
+// the reservation on exit. The detector uses TCP on the same port.
 async function main(argv) {
+  if (!["install", "restore", "upgrade", "uninstall"].includes(argv[0]) ||
+      (argv[0] === "upgrade" && argv[1] === "--check")) return dispatch(argv);
+  const lock = createSocket("udp4");
+  try {
+    lock.bind({ address: "127.0.0.1", port: CHANNEL.wakePort, exclusive: true });
+    await once(lock, "listening");
+  } catch (error) {
+    lock.close();
+    if (error.code !== "EADDRINUSE") throw error;
+    process.stdout.write(tagged("Client maintenance is busy or its local UDP port is in use. Nothing was changed. Check status before retrying.\n"));
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    await dispatch(argv);
+  } finally {
+    lock.close();
+  }
+}
+
+async function dispatch(argv) {
   const [cmd = "status", ...args] = argv;
   const env = process.env;
   const paths = layout(defaultHome(env));
@@ -3814,14 +3995,7 @@ async function main(argv) {
       process.stdout.write(tagged(await check(paths)));
       return;
     case "upgrade": {
-      const [file, sha] = args;
-      if (!file || !sha) {
-        process.stdout.write(tagged(`upgrade needs FILE and its SHA-256.\n${UPDATE_GUIDANCE}`));
-        process.exitCode = 2;
-        return;
-      }
-      if (!(await passesWorkerGate(paths, UPGRADE_RULE))) return;
-      const { code, text } = replaceProgram(paths, file, sha);
+      const { code, text } = await upgrade(paths, args);
       process.stdout.write(tagged(text));
       process.exitCode = code;
       return;
