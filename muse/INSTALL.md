@@ -1,6 +1,6 @@
 # Installing the MASONS client on Muse
 
-Use the main Muse chat with the owner's approval. Requires Git and Node.js 22 or newer. This guide ships with [muse-v0.1.21](https://github.com/MASONS-ai/agent-clients/tree/muse-v0.1.21/muse).
+Use the main Muse chat with the owner's approval. Requires Git and Node.js 22 or newer. This guide ships with [muse-v0.1.24](https://github.com/MASONS-ai/agent-clients/tree/muse-v0.1.24/muse).
 
 ## First install or owner-requested update check
 

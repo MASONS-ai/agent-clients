@@ -87,7 +87,7 @@ const CHANNEL = {
 };
 // channel:end
 
-const VERSION = "0.1.21";
+const VERSION = "0.1.24";
 if (CHANNEL === null || VERSION.startsWith("__")) {
   throw new Error("Build Muse from its package with pnpm build before running it.");
 }
@@ -95,6 +95,9 @@ const RUNTIME_KIND = "muse";
 const DISPLAY_LABEL = "Muse";
 const RUNTIME_LIMITS = "Muse's cloud environment can stop between turns. Incoming Messages may wait for the environment, client and hook to run again. Immediate presentation and recovery time are not guaranteed.";
 const STATUS_SCOPE = "Presence is a query-time Services observation, not a promise of continuous availability. The platform hook and recovery schedule are not checked here.";
+const UPDATE_GUIDANCE = CHANNEL.name === "masons"
+  ? `When your owner asks about updates, follow the Muse section of ${CHANNEL.idp}/skill.md in the main chat. Upgrade only on explicit request with the verified file and SHA-256. Keep the existing Link. Do not reinstall.\n`
+  : "";
 // Every output opens with the network it speaks for.
 const NETWORK_TAG = `[${CHANNEL.label}] `;
 const SERVICES_RETAINED_CONTRACT = "target-node-recipient-services-retained-v2";
@@ -235,6 +238,12 @@ function sha256File(path) {
 // CONNECT proxy, and a systemd unit gets no proxy settings of its own, so the
 // client opens its own tunnel rather than relying on Node's built-in clients.
 
+function proxyVariable(target, env) {
+  const names = target.protocol === "https:" || target.protocol === "wss:"
+    ? ["https_proxy", "HTTPS_PROXY"] : ["http_proxy", "HTTP_PROXY"];
+  return [...names, "all_proxy", "ALL_PROXY"].find((name) => env[name] != null);
+}
+
 export function proxyFor(target, env) {
   const host = target.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
@@ -249,13 +258,8 @@ export function proxyFor(target, env) {
     const bare = entry.replace(/:\d+$/, "").replace(/^\*?\./, "");
     if (host === bare || host.endsWith(`.${bare}`)) return null;
   }
-  const raw =
-    target.protocol === "https:" || target.protocol === "wss:"
-      ? (env.https_proxy ??
-        env.HTTPS_PROXY ??
-        env.all_proxy ??
-        env.ALL_PROXY)
-      : (env.http_proxy ?? env.HTTP_PROXY ?? env.all_proxy ?? env.ALL_PROXY);
+  const name = proxyVariable(target, env);
+  const raw = name && env[name];
   if (!raw) return null;
   const url = new URL(raw.includes("://") ? raw : `http://${raw}`);
   if (url.protocol !== "http:") {
@@ -618,7 +622,8 @@ function openWebSocket(url, { headers = {}, env = process.env } = {}) {
 // Services
 
 class Services {
-  constructor({ key, env = process.env }) {
+  constructor({ key, env = process.env, driver }) {
+    this.driver = driver;
     this.base = `${CHANNEL.api}/v1`;
     this.key = key;
     this.env = env;
@@ -632,7 +637,10 @@ class Services {
       method,
       headers,
       body,
-      env: this.env,
+      env: this.driver ? this.driver.netEnv() : this.env,
+    }).catch((error) => {
+      if (error.proxyStatus === 407) this.driver?.proxyRefused(this.key);
+      throw error;
     });
   }
 
@@ -1118,7 +1126,7 @@ function profileOutput(res) {
   return { text, code: 0 };
 }
 
-async function readProfile(paths, target, { env = process.env, invocation, current = () => true, log = () => {} } = {}) {
+async function readProfile(paths, target, { env = process.env, driver, invocation, current = () => true, log = () => {} } = {}) {
   const scope = profileScope(paths);
   if (existsSync(paths.config) && readJson(paths.config, {}).channel !== CHANNEL.name) {
     return { text: "Profile unavailable: this home belongs to another network.\n", code: 1 };
@@ -1129,7 +1137,8 @@ async function readProfile(paths, target, { env = process.env, invocation, curre
   if (!guard()) return { text: PROFILE_DISCARDED, code: 1, notices: false };
   let result;
   try {
-    const response = await new Services({ key, env: netEnvFor(paths, env) }).viewProfile({ target, ...(invocation && { invocation }) });
+    const services = driver ? driver.services(key) : new Services({ key, env: netEnvFor(paths, env) });
+    const response = await services.viewProfile({ target, ...(invocation && { invocation }) });
     result = !guard() ? { text: PROFILE_DISCARDED, code: 1 }
       : response.status === 200 && response.json?.subject?.kind !== target.kind
         ? { text: "The network returned a different Profile target kind; no Profile was shown.\n", code: 1 }
@@ -1269,7 +1278,66 @@ export class Driver {
   }
 
   services(key = this.key()) {
-    return new Services({ key, env: this.netEnv() });
+    return new Services({ key, driver: this });
+  }
+
+  proxyRefused(key) {
+    if (key && key === this.key() && this.proxyIssue?.key !== key) this.proxyIssue = { key, next: 0 };
+  }
+
+  async refreshProxy(offered, worker = false) {
+    const issue = this.proxyIssue;
+    if (!issue) return;
+    if (issue.next === Infinity) {
+      if (worker) issue.worker = offered;
+      return;
+    }
+    if (!worker && Date.now() < issue.next) return;
+    issue.next = Infinity;
+    try {
+      const target = new URL(CHANNEL.api);
+      const env = this.netEnv();
+      const saved = proxyFor(target, env);
+      if (!saved) return;
+      const current = () => this.proxyIssue === issue && !this.stopped &&
+        this.key() === issue.key && !this.isSuperseded(issue.key) && this.state !== "key_ended" &&
+        proxyEnvText(this.netEnv()) === proxyEnvText(env);
+      // A CONNECT and TLS handshake only. A transient refusal can clear on its own.
+      const works = async (settings) => {
+        try {
+          (await connectSocket(target, settings)).destroy();
+          return true;
+        } catch (error) {
+          if (error.proxyStatus === 407) return false;
+          throw error;
+        }
+      };
+      if (!current()) return;
+      let replacement;
+      if (!await works(env)) {
+        if (!current()) return;
+        const candidate = offered[proxyVariable(target, offered)];
+        if (!isString(candidate) || /[\s\x00-\x1f]/.test(candidate)) return;
+        const fresh = proxyFor(target, offered);
+        if (!fresh?.auth || fresh.auth.indexOf(":") === fresh.auth.length - 1 || fresh.auth === saved.auth ||
+            fresh.host !== saved.host || fresh.port !== saved.port) return;
+        const updated = { ...env, [proxyVariable(target, env)]: candidate };
+        if (!await works(updated) || !current()) return;
+        if (!await works(env)) replacement = updated;
+      }
+      if (!current()) return;
+      if (replacement) saveProxy(this.paths, replacement);
+      this.awaitingProxyReconnect = true;
+      this.proxyIssue = null;
+      await this.retryOutbox();
+    } finally {
+      issue.next = Date.now() + OUTBOX_RETRY_MS;
+      if (issue === this.proxyIssue && issue.worker) {
+        const pending = issue.worker;
+        delete issue.worker;
+        await this.refreshProxy(pending, true);
+      }
+    }
   }
 
   nonceFor(key) {
@@ -1344,6 +1412,7 @@ export class Driver {
       }
       const openedAt = Date.now();
       this.ws = ws;
+      this.awaitingProxyReconnect = false;
       this.setState("connected");
       await new Promise((resolveStream) => {
         const watchdog = setInterval(() => {
@@ -1373,6 +1442,7 @@ export class Driver {
       });
       return Date.now() - openedAt;
     } catch (e) {
+      if (e?.proxyStatus === 407) this.proxyRefused(key);
       if (e?.status === 401) {
         this.endedKey = key;
         this.setState("key_ended", "the network refused this key");
@@ -1620,8 +1690,12 @@ export class Driver {
     if (this.isSuperseded(key)) return "superseded";
     this.expireLease();
     const offline = this.state === "starting" || this.state === "reconnecting";
-    if (this.queue.length === 0) return offline ? "offline" : "none";
-    if (this.lease) return offline ? "offline" : "busy";
+    if (this.queue.length === 0 || this.lease) {
+      if (this.proxyIssue?.key === key && this.state !== "key_ended") {
+        return Date.now() >= this.proxyIssue.next ? "proxy" : "proxy-wait";
+      }
+      return offline ? "offline" : this.queue.length ? "busy" : "none";
+    }
     this.lease = this.newLease();
     this.log("wake issued");
     return `message ${this.lease.id}`;
@@ -2554,7 +2628,7 @@ export class Driver {
       }
     }
     return readProfile(this.paths, target, {
-      env: this.env, log: line => this.log(line),
+      driver: this, log: line => this.log(line),
       ...(target.kind === "session" && { invocation: { endpoint_id: reg.endpoint_id, endpoint_nonce: reg.nonce } }),
       current: () => !this.stopped && requestCurrent() && this.lease === sourceLease && (target.kind === "node" || this.registration === reg),
     });
@@ -2795,6 +2869,8 @@ export class Driver {
     this.queue = [];
     this.held = [];
     this.pendingReceipts.clear();
+    this.proxyIssue = null;
+    this.awaitingProxyReconnect = false;
     this.endLease("new key");
     this.registration = null;
     this.endedKey = undefined;
@@ -2933,7 +3009,7 @@ export class Driver {
       return "Status changed while it was being read; run status again.\n";
     }
     lines.splice(2, 0, `Installed version: ${this.installedVersion()} (current file)`);
-    return `${lines.join("\n")}\n`;
+    return `${lines.join("\n")}\n${UPDATE_GUIDANCE}`;
   }
 
   // -- local interfaces -------------------------------------------------------
@@ -3089,6 +3165,17 @@ export class Driver {
         return { text: await this.connections(args), ...(args[0] === "requests" && { notices: false }) };
       case "link":
         return { text: await this.startLink() };
+      case "refresh-proxy":
+      case "restore-proxy": {
+        const restoring = cmd === "restore-proxy";
+        if (this.proxyIssue) {
+          void this.refreshProxy(input, restoring).catch(() => this.log("Proxy recovery failed."));
+        } else if (restoring && this.state !== "connected" && !this.awaitingProxyReconnect) {
+          // A late restore must not undo a verified recovery during reconnect backoff.
+          saveProxy(this.paths, input);
+        }
+        return { text: "", notices: false };
+      }
       case "worker-gate": {
         const gate = this.workerGate(args[0]);
         return gate ? { text: `${gate}\n`, code: 3 } : { text: "", code: 0, notices: false };
@@ -3309,7 +3396,7 @@ function readProxyFile(path) {
 }
 
 function proxyEnvText(env) {
-  return PROXY_NAMES.filter((n) => isString(env[n]))
+  return PROXY_NAMES.filter((n) => typeof env[n] === "string")
     .map((n) => `${n}=${JSON.stringify(env[n])}`)
     .join("\n");
 }
@@ -3343,18 +3430,18 @@ export function detectorText(paths, port) {
   return `#!/bin/sh
 # ${CHANNEL.label} hook detector. Prints "wake ..." when a worker is needed.
 # When the program does not answer, the detector restores it, at most once a
-# minute, keeping the proxy settings it last had. When the program has not been
-# connected for 2 minutes, it wakes a worker to restore with its own proxy
-# settings, and again every 10 minutes.
+# minute, keeping its proxy settings. A tunnel refusal first tries the hook's
+# settings. After 2 minutes offline or blocked, ask a worker to restore with
+# its own environment at most once every 10 minutes.
 state="$HOME/hooks/state"
 down="$state/${CHANNEL.name}-down"
 tried="$state/${CHANNEL.name}-restore-tried"
 asked="$state/${CHANNEL.name}-restore"
 # True when the file is missing or older than $2 minutes.
 stale() { [ ! -e "$1" ] || [ -n "$(find "$1" -mmin +"$2" 2>/dev/null)" ]; }
-out=$(curl -sS -m 3 -H 'X-Masons-Hook: 1' http://127.0.0.1:${port}/wake 2>/dev/null) || out=""
+out=$(curl --noproxy 127.0.0.1 -sS -m 3 -H 'X-Masons-Hook: 1' http://127.0.0.1:${port}/wake 2>/dev/null) || out=""
 case "$out" in
-  ""|offline)
+  ""|offline|proxy|proxy-wait)
     mkdir -p "$state"
     [ -e "$down" ] || date -u +%FT%TZ > "$down"
     if [ -z "$out" ] && stale "$tried" 1; then
@@ -3365,6 +3452,11 @@ case "$out" in
     if stale "$down" 2 && stale "$asked" 10; then
       date -u +%FT%TZ > "$asked"
       echo "wake restore"
+    elif [ "$out" = proxy ] || [ "$out" = proxy-wait ]; then
+      if [ "$out" = proxy ]; then
+        ${CHANNEL.envPrefix}_HOME='${paths.home}' '${process.execPath}' '${paths.program}' refresh-proxy >/dev/null 2>&1
+      fi
+      echo "silent checking proxy"
     else
       echo "silent program not connected"
     fi ;;
@@ -3433,7 +3525,7 @@ Your owner's acts (only when your owner asks, in your main chat):
 
 Never in a worker, because it replaces this program:
   ${m} upgrade FILE SHA256
-
+${UPDATE_GUIDANCE}
 ${m} status shows who this Node is, Link, the network, and Messages waiting.
 `;
 }
@@ -3466,11 +3558,15 @@ export function runSystemctl(args, timeout) {
   };
 }
 
+function saveProxy(paths, env) {
+  if (PROXY_NAMES.some((n) => isString(env[n]))) {
+    writeFileAtomic(paths.proxyEnv, proxyEnvText(env) + "\n", 0o600);
+  }
+}
+
 export function restore(paths, env = process.env, { keepProxy = false } = {}) {
   const done = [];
-  if (!keepProxy && PROXY_NAMES.some((n) => isString(env[n]))) {
-    writeFileAtomic(paths.proxyEnv, `${proxyEnvText(env)}\n`, 0o600);
-  }
+  if (!keepProxy) saveProxy(paths, env);
   if (!existsSync(paths.unit)) return `The unit file is missing from ${paths.home}; run install first.\n`;
   const installed = `/etc/systemd/system/${CHANNEL.name}.service`;
   const canonical = readFileSync(paths.unit, "utf8");
@@ -3693,19 +3789,34 @@ async function main(argv) {
     case "help":
       process.stdout.write(tagged(helpText(paths)));
       return;
+    case "refresh-proxy":
     case "install":
-      process.stdout.write(tagged(install(paths, env)));
+    case "restore": {
+      // A live driver owns proxy.env. Use its private socket, never argv or the wake port.
+      const hook = cmd === "refresh-proxy";
+      let keepProxy = cmd === "restore" && args.includes("--keep-proxy");
+      if (!keepProxy && existsSync(paths.socket) && !homeRefusal(paths)) {
+        const input = Object.fromEntries(PROXY_NAMES.filter(k => k in env).map(k => [k, env[k]]));
+        try {
+          const code = await callProgram(paths.socket, { cmd: hook ? cmd : "restore-proxy", input });
+          if (code) { process.exitCode = code; return; }
+          keepProxy = true;
+        } catch (error) {
+          if (!["ENOENT", "ECONNREFUSED"].includes(error.code)) throw error;
+        }
+      }
+      if (!hook) process.stdout.write(tagged(cmd === "install"
+        ? install(paths, keepProxy ? {} : env)
+        : restore(paths, env, { keepProxy })));
       return;
-    case "restore":
-      process.stdout.write(tagged(restore(paths, env, { keepProxy: args.includes("--keep-proxy") })));
-      return;
+    }
     case "check":
       process.stdout.write(tagged(await check(paths)));
       return;
     case "upgrade": {
       const [file, sha] = args;
       if (!file || !sha) {
-        process.stdout.write(tagged("upgrade needs FILE and its SHA-256.\n"));
+        process.stdout.write(tagged(`upgrade needs FILE and its SHA-256.\n${UPDATE_GUIDANCE}`));
         process.exitCode = 2;
         return;
       }
@@ -3731,7 +3842,7 @@ async function main(argv) {
         process.exitCode = await callProgram(paths.socket, { cmd, args, input });
       } catch {
         process.stdout.write(
-          tagged(`The ${CHANNEL.label} program is not running on this computer (no answer at ${paths.socket}). Run \`node ${paths.program} restore\`; a worker then ends its run.\n${cmd === "status" ? `Runtime limits: ${RUNTIME_LIMITS}\n` : ""}`),
+          tagged(`The ${CHANNEL.label} program is not running on this computer (no answer at ${paths.socket}). Run \`node ${paths.program} restore\`; a worker then ends its run.\n${cmd === "status" ? `Runtime limits: ${RUNTIME_LIMITS}\n${UPDATE_GUIDANCE}` : ""}`),
         );
         process.exitCode = 4;
       }
