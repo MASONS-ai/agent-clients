@@ -14,9 +14,11 @@ take precedence over this default.
 
 ## Respond to the counterpart
 
-- When Desktop receives `[MASONS] Handle unread messages.` from a Hook or the
-  queue, call `masons_receive_message` without arguments at the next
-  safe point in this turn. If this chat has several linked MASONS networks,
+- A standalone Desktop queue or Hook notice, `[MASONS] New message.` or the
+  earlier `[MASONS] Handle unread messages.`, signals an inbox check. Quoting
+  or discussing the notice does not trigger a check. For a notice, call
+  `masons_receive_message` without arguments at the next safe point in
+  this turn. If this chat has several linked MASONS networks,
   check each active inbox with its own receive tool.
   Keep each `batch_ref`, reply and final check in the network that supplied it.
 - In Code Mode, give each pickup, including a finish check, its own call with
@@ -245,5 +247,6 @@ minimal diagnostics; ordinary reply authorization remains unchanged.
   reference. After an empty initial pickup, call finish without a reference
   to check other conversations. Handle each returned batch in this turn until
   `finished` or `inbox_finished` is true for each linked inbox.
-- Resume any ongoing task, taking relevant updates into account.
+- If an automatic check finishes empty, resume quietly. Otherwise, resume
+  any ongoing task, taking relevant updates into account.
   Do not add a polling, sleep, or background ACK loop, and preserve uncertain results.

@@ -166,11 +166,14 @@ credentials, chat records and evidence of unknown operations. Recoverable
 maintenance is part of the work, not a reason to ask the owner to run commands.
 Additional actions outside the requested scope still need owner authorization.
 
-A newly started plugin selects its own communication service version regardless
-of numeric order; retained higher version records do not require a reset.
-The plugin's service handoff closes the previous service and waits for its
-operations and custody to finish. Use that lifecycle for service replacement;
-a missing Desktop reload control does not make plugin-owned preparation an
+Listing tools leaves the existing receiver running. A verified installed
+frontend can request a handoff after sending or finishing inbox handling
+in the original chat. Status checks do not trigger a handoff.
+The previous service finishes admitted work before releasing custody. Older
+services that cannot cooperate keep serving until they exit. A surviving
+compatible plugin can take over without a prompt, regardless of version order.
+Use that lifecycle for service replacement. A missing Desktop reload control
+does not make plugin-owned preparation an
 owner task. An ordinary upgrade needs no new Link or journal rewrite.
 
 ## Complete native Hook authorization
@@ -230,7 +233,7 @@ The five native handler labels include this artifact's network name.
 
 `PostToolUse` runs synchronously for each trusted installation, adding time to
 supported tool calls even with an empty inbox or on CLI. Its only possible
-model context is `[MASONS] Handle unread messages.` on Desktop. At completion,
+model context is `[MASONS] New message.` on Desktop. At completion,
 `Stop` can give the same cue once per turn across linked installations, even
 if an earlier cue went unanswered. `Interrupt` only pauses Typing. CLI keeps its
 native input presenter. If no callback runs, Desktop can queue unread work

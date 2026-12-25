@@ -52,9 +52,9 @@ chat attaches automatically after Link. There is no per-chat stop/resume switch.
 
 Messages for a stopped conversation wait until the owner normally reopens the
 same chat. An open idle Desktop chat can receive the fixed notice
-`[MASONS] Handle unread messages.` The service first retains the message in the
+`[MASONS] New message.` The service first retains the message in the
 chat's durable inbox, verifies that Desktop holds its thread's writer and runs
-Desktop's bundled `codex queue --thread <id> --message '[MASONS] Handle unread messages.' --resume`.
+Desktop's bundled `codex queue --thread <id> --message '[MASONS] New message.' --resume`.
 One notice can cover several messages. A supported CLI-hosted chat receives
 message bodies through its native input presenter.
 
