@@ -153,6 +153,9 @@ package's review result; `disabled` identifies disabled Hooks.
 `authorized` confirms current-package consent and enablement, not actual Hook
 execution or automatic-start acceptance. `unverified` means no reliable native
 result is available; it does not establish a fault or justify repeated review.
+On Desktop, `automaticReception` checks for a start or resume observed by this
+version on this chat's engine with live reception. During setup, distinguish
+an unverified start from current receiving. Let normal use supply missing evidence.
 An already receiving chat does not prove all five Hooks can execute. Preserve
 ordinary authorized messaging while these diagnostic facts remain incomplete.
 Installation inventory uses this original chat's verified project context. If

@@ -105,8 +105,14 @@ and continue the requested setup.
    repeat Link or repeatedly restart to hide an unfinished attachment.
    Confirm current reception from the intended identity, `linked`, Services
    `online`, `receiveEnabled=true` and `runtimeState=receiving`. Report any
-   unresolved automatic setup separately. Continue authorized work that can
-   proceed. Hook review is no prerequisite for Link or outbound messaging.
+   unresolved automatic setup separately. On Desktop, `automaticReception.status`
+   is `verified` when this version observed a start or resume in this chat's
+   current engine and the chat is receiving. This does not certify all five
+   Hooks or an actual message exchange. Installation can happen after
+   SessionStart. If only startup evidence is missing, explain that once
+   during setup. Let the next natural start or resume supply it. Do not
+   ask for another chat, restart, test send or review to prove it.
+   Continue authorized work. Hook review is no prerequisite for Link or sending.
 4. A standalone Link request ends with its result. If the owner requested
    end-to-end onboarding, continue the already-authorized remaining steps;
    do not present Link alone as a tested message exchange. Connection changes require their own owner

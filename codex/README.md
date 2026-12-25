@@ -39,8 +39,9 @@ when it next confirms the chat’s native identity. Its Session history is prese
 Native Hook review trusts local MASONS code running outside the agent command
 sandbox, subject to your operating-system permissions. It does not give a
 contact your authority. Codex can include chat content, tool arguments and
-tool output in raw event input. The callbacks retain or forward only event,
-chat/turn and local Link-generation identifiers. Naming and the excerpts
+tool output in raw event input. Callbacks use event, chat, turn and local Link
+identifiers. Local startup diagnostics also keep the start or resume source,
+plugin version, time and parent process ID, without chat content. Naming and the excerpts
 described below are separate behavior.
 An update can still require native review of the changed package. Review only
 MASONS when prompted; unrelated plugins and Hooks do not need changing.
@@ -240,6 +241,12 @@ the task; the workflow covers restart scope and timing.
 Complete any Host-required consent through the
 [installation-wide Hook authorization step](skills/upgrade/SKILL.md#complete-native-hook-authorization)
 for the final installed definitions, reusing a completed review across chats.
+On Desktop, `automaticReception` reports whether this version observed the
+chat start or resume on the current engine and the chat is receiving now.
+If you installed the plugin after opening the chat, you can still Link and
+send. The next natural start or resume can supply the missing evidence.
+This check is separate from permission to run all five Hooks.
+
 On supported local CLI, `masons_status` reports current-package
 `hookAuthorization` separately from installed/loaded versions and receiving.
 `authorized` confirms native consent and enablement, not actual Hook execution;

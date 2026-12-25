@@ -215,8 +215,10 @@ the owner's authority. Do not describe this as risk-free or claim that every
 later action requires a new human approval.
 
 Codex supplies the raw event input, which can include chat content, tool
-arguments and tool output. The callbacks retain or forward only event,
-chat/turn and local Link-generation identifiers.
+arguments and tool output. Callbacks use event, chat, turn and local Link
+identifiers. To check automatic reception, a local record also keeps the
+start or resume source, plugin version, time and parent process ID.
+It contains no prompt, tool output or transcript.
 Session naming and the setup skill's owner-only prompt/final excerpt disclosure
 are separate client behavior, not the purpose of these callbacks. Keep those
 disclosures accurate rather than claiming that the whole plugin only sees IDs.
@@ -318,7 +320,7 @@ installation without a completed Link has no prior Node or Services Client to
 compare; their absence does not prevent loading verification or the next setup
 step. Explain mismatches as installation not yet fully loaded in this chat,
 then complete activation and verification. For a local CLI chat, use
-[the original-engine reload](#activate-the-original-local-cli-engine).
+[the original-engine activation check](#activate-the-original-local-cli-engine).
 An older status implementation may have no `installation` or `activation` fields
 and can report healthy old-version communication after installation; that is not
 completion. A mismatch needs runtime provenance
@@ -375,10 +377,14 @@ and retained unknown operations are not repaired by restarting.
 
 After an authorized install or upgrade in a supported local Codex CLI chat,
 run the installed artifact's `helper/setup.mjs --refresh-cli` with Node.js.
+When both channels are in scope, finish both installations first, then run
+each channel's helper in sequence and verify each result independently.
 Keep the same user, `CODEX_HOME` and existing `CODEX_THREAD_ID`; do not supply
-another chat ID. The helper qualifies the current loaded original thread and
-requests the native configuration reload through its existing protected control
-connector. It does not start an app-server, resume a stopped chat or trust Hooks.
+another chat ID. The helper checks the loaded original thread's MCP version
+and Hook definitions through its existing protected control connector. If both
+match, it skips the configuration reload. Otherwise it requests one reload
+and checks the MCP again. It does not start an app-server, resume a stopped
+chat or trust Hooks. Do not repeat activation to resolve Hook consent.
 
 `nativeThreadLoaded=false` means this chat is absent from the connected shared
 engine's loaded list; the helper has not requested a reload there. This does not
