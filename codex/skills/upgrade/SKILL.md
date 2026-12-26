@@ -375,16 +375,36 @@ and retained unknown operations are not repaired by restarting.
 
 ## Activate the original local CLI engine
 
-After an authorized install or upgrade in a supported local Codex CLI chat,
-run the installed artifact's `helper/setup.mjs --refresh-cli` with Node.js.
-When both channels are in scope, finish both installations first, then run
-each channel's helper in sequence and verify each result independently.
-Keep the same user, `CODEX_HOME` and existing `CODEX_THREAD_ID`; do not supply
-another chat ID. The helper checks the loaded original thread's MCP version
-and Hook definitions through its existing protected control connector. If both
-match, it skips the configuration reload. Otherwise it requests one reload
-and checks the MCP again. It does not start an app-server, resume a stopped
-chat or trust Hooks. Do not repeat activation to resolve Hook consent.
+Keep the same user, `CODEX_HOME` and original `CODEX_THREAD_ID` throughout.
+The agent performs these steps only for an authorized install or upgrade
+in a supported local CLI chat.
+
+1. Finish installing and verifying **all selected packages**. Check each final
+   package's own upgrade skill. Run `helper/setup.mjs --refresh-cli` with
+   Node.js as a read-only check only where documented as such, including
+   this package. An older helper may write immediately. Defer it to step 3
+   and use available status and native review information for that package.
+   Check loading and current-package authorization across the selection first.
+2. Offer any [required native review](#complete-native-hook-authorization)
+   together for these final packages before a necessary reload. Reuse completed
+   review. A reload can affect all loaded chats on this CLI engine. If tools
+   are missing, unusable or needed immediately, continue loading without
+   waiting for review. Likewise continue on disabled, declined, deferred or
+   unavailable review. Keep unfinished review visible. Never gate Link or
+   sending on consent or ask the owner for an extra confirmation.
+3. For `reload_needed`, recheck the same installed target and run its
+   helper with `--refresh-cli --apply=<apply>` using the exact returned value.
+   Run sequentially. Each continuation checks this engine, chat, directory,
+   package and loaded definitions again. If both channels loaded together,
+   the second skips the write. Use any deferred helper under its own
+   activation rules. Stop the batch on changed scope, competing activation,
+   `reload_unconfirmed` or any uncertain submission. Read back the selected channels before any
+   further decision. Never retry a possible write through another channel.
+
+The helper never starts an app-server, resumes a stopped chat or grants trust.
+Do not repeat activation to resolve Hook consent. If approval came after a
+reload, verify actual callback execution independently. An already loaded
+CLI can still reject Hooks even when authorization and messaging look healthy.
 
 `nativeThreadLoaded=false` means this chat is absent from the connected shared
 engine's loaded list; the helper has not requested a reload there. This does not
